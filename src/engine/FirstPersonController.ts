@@ -17,7 +17,7 @@ const SEATED_HEIGHT = 1.18;
 const WALK_SPEED = 5.4;
 const SPRINT_SPEED = 9.0;
 const TURN_SPEED = 1.65;
-const WALL_CLEARANCE = 0.50;
+const WALL_CLEARANCE = 0.46;
 
 // Reusable scratch objects (zero per-frame GC allocations!)
 const _origin = new THREE.Vector3();
@@ -454,7 +454,7 @@ export class FirstPersonController {
       // Pick the highest walkable surface within step height above feet (prevents jumping onto ceilings/roofs!)
       for (let i = 0; i < hits.length; i++) {
         const y = hits[i].point.y;
-        if (y <= currentFootY + 0.72) {
+        if (y <= currentFootY + 0.58) {
           return y;
         }
       }
@@ -586,11 +586,11 @@ export class FirstPersonController {
           const sampledY = this.sampleGroundAt(this.camera.position.x, this.baseGroundY, this.camera.position.z);
           if (sampledY !== null) {
             const dy = sampledY - this.baseGroundY;
-            if (Math.abs(dy) <= 0.75) {
-              // Smooth open-world stair & threshold stepping (ZERO floating, ZERO sudden drop!)
-              this.baseGroundY = THREE.MathUtils.lerp(this.baseGroundY, sampledY, Math.min(1, dt * 15));
-            } else if (dy < -0.75) {
-              // Real open-world drop only (never teleport through floors or fall on tiny lift seams!)
+            if (Math.abs(dy) <= 0.58) {
+              // Smooth open-world stair & vestibule step climb (zero floating, zero teleport!)
+              this.baseGroundY = THREE.MathUtils.lerp(this.baseGroundY, sampledY, Math.min(1, dt * 16));
+            } else if (dy < -0.58) {
+              // Controlled gravity fall only on genuine drops
               this.baseGroundY = Math.max(sampledY, this.baseGroundY - 5.2 * dt);
             }
           }

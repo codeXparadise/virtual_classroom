@@ -247,15 +247,15 @@ export class CampusScene {
     this.sunLight.castShadow = true;
     const smSize = this.isMobile ? 1024 : 2048;
     this.sunLight.shadow.mapSize.set(smSize, smSize);
-    this.sunLight.shadow.camera.near = 10;
-    this.sunLight.shadow.camera.far = 210;
+    this.sunLight.shadow.camera.near = 20;
+    this.sunLight.shadow.camera.far = 165;
     const d = this.isMobile ? 44 : 58;
     this.sunLight.shadow.camera.left = -d;
     this.sunLight.shadow.camera.right = d;
     this.sunLight.shadow.camera.top = d;
     this.sunLight.shadow.camera.bottom = -d;
-    this.sunLight.shadow.bias = -0.0005;
-    this.sunLight.shadow.normalBias = 0.035;
+    this.sunLight.shadow.bias = -0.0022;
+    this.sunLight.shadow.normalBias = 0.12;
     this.scene.add(this.sunLight);
     this.scene.add(this.sunLight.target);
 
@@ -479,18 +479,27 @@ export class CampusScene {
 
   private registerAutoDoor(obj: THREE.Object3D): void {
     const n = obj.name;
-    const isMainGate = n === 'Main_Gate_L' || n === 'Main_Gate_R';
+    // Match ONLY top-level door nodes (never glTF split multi-material child primitives!)
     const isFrontDoor = n === 'MainDoor_Front_L' || n === 'MainDoor_Front_R';
     const isRearDoor = n === 'MainDoor_Rear_L' || n === 'MainDoor_Rear_R';
-    const isStallDoor = n.startsWith('WC_New_') && n.includes('_StallDoor_');
-    const isRoomDoor = n.startsWith('Door_');
-    if (!isMainGate && !isFrontDoor && !isRearDoor && !isStallDoor && !isRoomDoor) return;
+    const isStallDoor = /^WC_New_(GF|F1|F2)_(Boys|Girls)_StallDoor_[012]$/.test(n);
+    const isRoomDoor = /^Door_.+_[LR]$/.test(n);
+    if (!isFrontDoor && !isRearDoor && !isStallDoor && !isRoomDoor) return;
+    // Prevent double-registering if a child mesh shares the parent's door name
+    if (obj.parent && obj.parent.name === n) return;
 
+    // Ensure clean YXZ Euler rotation order before storing rest yaw
+    obj.rotation.order = 'YXZ';
+
+    // Measure trigger position at the DOOR CENTER (not hinge corner!)
+    const bbox = new THREE.Box3().setFromObject(obj);
     const worldPos = new THREE.Vector3();
-    obj.getWorldPosition(worldPos);
+    if (!bbox.isEmpty()) bbox.getCenter(worldPos);
+    else obj.getWorldPosition(worldPos);
+
     const isLeft = n.endsWith('_L') || isStallDoor;
     const swingRad = THREE.MathUtils.degToRad(
-      isMainGate ? 78 : isFrontDoor || isRearDoor ? 84 : isStallDoor ? 82 : 88
+      isFrontDoor || isRearDoor ? 85 : isStallDoor ? 82 : 88
     );
     const openAngle = isLeft ? swingRad : -swingRad;
 
@@ -501,9 +510,9 @@ export class CampusScene {
       currentAngle: 0,
       angularVelocity: 0,
       worldPos,
-      // Open ONLY when standing right close to the door!
-      triggerDist: isMainGate ? 4.4 : isFrontDoor || isRearDoor ? 2.8 : isStallDoor ? 1.55 : 2.15,
-      isMainGate,
+      // Symmetrical close-range door opening measured from door center
+      triggerDist: isFrontDoor || isRearDoor ? 3.2 : isStallDoor ? 1.85 : 2.85,
+      isMainGate: false,
     });
   }
 
@@ -579,7 +588,7 @@ export class CampusScene {
       const [campusGltf, teacherGltf] = await Promise.all([
         new Promise<{ scene: THREE.Group; animations: THREE.AnimationClip[] }>((resolve, reject) => {
           gltfLoader.load(
-            '/models/campus_optimized.glb?v=7',
+            '/models/campus_optimized.glb?v=8',
             (gltf) => { campusPct = 100; emitTotal(); resolve(gltf); },
             (evt) => { if (evt.total > 0) { campusPct = (evt.loaded / evt.total) * 100; emitTotal(); } },
             (err) => reject(err)
@@ -637,8 +646,12 @@ export class CampusScene {
               const sm = m as THREE.MeshStandardMaterial;
               const mn = (sm.name || '').toLowerCase();
 
+              // Check ONLY material name (NEVER mesh name like Drum_Window_*!)
+              // so MAT_Trim_Cream / Pediment / Cornice stay 100% solid opaque!
               const isMatGlass =
-                isGlass || mn.includes('glass_window') || mn.includes('openglass');
+                mn.includes('glass_window') ||
+                mn.includes('openglass') ||
+                mn.includes('opensky');
               const isLampGlobe =
                 mn.includes('light_warm') ||
                 lname.includes('lantern') ||
@@ -675,8 +688,18 @@ export class CampusScene {
             }
           }
 
-          // Split into TINY fast ground & wall collidable arrays (10x–20x faster raycasting!)
+          // ONLY actual walkable floor/step meshes go in groundMeshes!
+          // (Previously n.startsWith('ArchFix_Stair_') accidentally included 52 handrails & posts!)
+          const isStairTreads =
+            n === 'ArchFix_Stair_W_G1' ||
+            n === 'ArchFix_Stair_E_G1' ||
+            n === 'ArchFix_Stair_W_12' ||
+            n === 'ArchFix_Stair_E_12';
           const isGround =
+            isStairTreads ||
+            n.startsWith('StairLand_Bridge_') ||
+            n.startsWith('Vestibule_Front_Step_') ||
+            n.startsWith('Vestibule_Rear_Step_') ||
             n.startsWith('Slab_') ||
             n.startsWith('Floor_') ||
             n.startsWith('Site_Lawn') ||
@@ -690,11 +713,15 @@ export class CampusScene {
             n.startsWith('Front_Step') ||
             n.startsWith('Rear_Step') ||
             n.startsWith('Portico_Pod') ||
-            n.startsWith('ArchFix_Stair_') ||
             n.startsWith('REF_MPH_Floor') ||
             n.startsWith('LiftFloor_') ||
             n.startsWith('LiftThreshold_') ||
-            n.startsWith('WC_New_') && n.endsWith('_Floor');
+            (n.startsWith('WC_New_') && n.endsWith('_Floor'));
+
+          const isStairRailOrGuard =
+            !isStairTreads &&
+            (n.startsWith('ArchFix_Guard_') ||
+              (n.startsWith('ArchFix_Stair_') && (n.includes('Rail') || n.includes('Post'))));
 
           const isWall =
             !isGround &&
@@ -710,13 +737,14 @@ export class CampusScene {
             !n.startsWith('LiftBackWood_') &&
             !n.startsWith('LiftRail') &&
             !n.startsWith('LiftLED_') &&
-            (n.startsWith('Ext_GF_') ||
+            (isStairRailOrGuard ||
+              n.startsWith('Ext_GF_') ||
               n.startsWith('Ext_Up_') ||
               n.startsWith('GF_') ||
               n.startsWith('F1_') ||
               n.startsWith('F2_') ||
               n.startsWith('ArchFix_Wall_') ||
-              n.startsWith('WC_New_') && n.includes('_Wall_') ||
+              (n.startsWith('WC_New_') && n.includes('_Wall_')) ||
               n.startsWith('LiftCore_') ||
               n.startsWith('PERIM_') ||
               n.startsWith('Turf_Fence') ||
@@ -785,6 +813,32 @@ export class CampusScene {
 
       this.callbacks.onProgress(100, 'Ready to explore!');
       dracoLoader.dispose();
+      // Lightweight diagnostic handle for automated verification & coordinate checks
+      (window as unknown as Record<string, unknown>).__campusDebug = {
+        getPos: () => ({
+          x: Number(this.camera.position.x.toFixed(2)),
+          y: Number(this.camera.position.y.toFixed(2)),
+          z: Number(this.camera.position.z.toFixed(2)),
+        }),
+        getTeacherPos: () => {
+          const p = this.teacher.getPosition();
+          return { x: Number(p.x.toFixed(2)), y: Number(p.y.toFixed(2)), z: Number(p.z.toFixed(2)) };
+        },
+        getDoorCount: () => this.autoDoors.length,
+        getOpenDoors: () =>
+          this.autoDoors
+            .filter((d) => Math.abs(d.currentAngle) > 0.15)
+            .map((d) => d.obj.name),
+        setView: (x: number, y: number, z: number, lx: number, ly: number, lz: number) => {
+          this.hasAppliedTppOffset = false;
+          this.camera.position.set(x, y, z);
+          this.camera.lookAt(lx, ly, lz);
+          const gy = this.controller.sampleGroundAt(x, y - 1.88, z) ?? Math.max(0, y - 1.88);
+          this.controller.syncFromCamera(gy);
+        },
+        groundCount: () => groundMeshes.length,
+        wallCount: () => wallMeshes.length,
+      };
       this.callbacks.onReady();
     } catch (err) {
       console.error('Asset load error:', err);
