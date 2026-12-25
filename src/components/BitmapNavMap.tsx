@@ -145,14 +145,11 @@ export const BitmapNavMap: React.FC<BitmapNavMapProps> = ({
       drawBitmapRect(ctx, -35.5, -1.5, -16, 16.5, '#d97736', RADAR_SIZE, '#1e293b'); // G02 Canteen
       drawBitmapRect(ctx, 16, -16.5, 26, -4, '#34a87f', RADAR_SIZE, '#1e293b'); // G03 Admin
       drawBitmapRect(ctx, 26, -16.5, 35.5, -4, '#10946d', RADAR_SIZE, '#1e293b'); // G03B Staff Meeting
-      drawBitmapRect(ctx, -35.5, -16.5, -26.5, -6.5, '#64748b', RADAR_SIZE, '#1e293b'); // G04 Washrooms
     } else if (selectedFloor === '1') {
       // Full-footprint First Floor Slab
       drawBitmapRect(ctx, -36, -17, 36, 17, '#cbd5e1', RADAR_SIZE, '#334155');
-      // 101 Grand Library (West wing, around NW WC)
+      // 101 Grand Library (100% pure open west wing — NO washroom inside!)
       drawBitmapRect(ctx, -35.5, -16.5, -14, 16.5, '#ca9f2b', RADAR_SIZE, '#1e293b');
-      // 104 Relocated Washrooms (NW corner — matches GF/F2 plumbing stack!)
-      drawBitmapRect(ctx, -35.5, -16.5, -26.5, -6.5, '#64748b', RADAR_SIZE, '#1e293b');
       // 102 Lecture Hall (East South)
       drawBitmapRect(ctx, 16, 1.5, 35.5, 16.5, '#4b86d4', RADAR_SIZE, '#1e293b');
       // 103 Seminar Hall (East North)
@@ -167,10 +164,12 @@ export const BitmapNavMap: React.FC<BitmapNavMapProps> = ({
       // 203A/B Classrooms (West South)
       drawBitmapRect(ctx, -35.5, -0.5, -16, 16.5, '#6366f1', RADAR_SIZE, '#1e293b');
       // 204 Faculty Room (West North)
-      drawBitmapRect(ctx, -35.5, -6.5, -16, -0.5, '#0d9488', RADAR_SIZE, '#1e293b');
-      // 205 Washrooms (NW corner)
-      drawBitmapRect(ctx, -35.5, -16.5, -26.5, -6.5, '#64748b', RADAR_SIZE, '#1e293b');
+      drawBitmapRect(ctx, -35.5, -16.5, -16, -0.5, '#0d9488', RADAR_SIZE, '#1e293b');
     }
+
+    // Separate BOYS & GIRLS Washrooms symmetrically flanking the Rear Lobby on ALL 3 FLOORS!
+    drawBitmapRect(ctx, -11.38, -16.58, -3.2, -10.8, '#2563eb', RADAR_SIZE, '#bfdbfe'); // Boys WC
+    drawBitmapRect(ctx, 3.2, -16.58, 11.38, -10.8, '#db2777', RADAR_SIZE, '#fbcfe8');  // Girls WC
 
     // Central Rotunda ring (visible on every floor)
     const rot = worldToMap(0, 0, RADAR_SIZE);

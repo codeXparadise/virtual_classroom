@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { DRACOLoader } from 'three/examples/jsm/loaders/DRACOLoader.js';
 import { Sky } from 'three/examples/jsm/objects/Sky.js';
+import { Reflector } from 'three/examples/jsm/objects/Reflector.js';
 import {
   buildNavigationWaypoints,
   CAMPUS_LOCATIONS,
@@ -83,6 +84,7 @@ export class CampusScene {
   private windowMats: THREE.MeshStandardMaterial[] = [];
   private lampMats: THREE.MeshStandardMaterial[] = [];
   private exteriorLampLights: THREE.PointLight[] = [];
+  private wcReflectors: { mesh: Reflector; center: THREE.Vector3 }[] = [];
   private pmremGen: THREE.PMREMGenerator;
   private envRT: THREE.WebGLRenderTarget | null = null;
   private currentResolvedTime: ResolvedTime = 'morning';
@@ -542,7 +544,7 @@ export class CampusScene {
       const [campusGltf, teacherGltf] = await Promise.all([
         new Promise<{ scene: THREE.Group; animations: THREE.AnimationClip[] }>((resolve, reject) => {
           gltfLoader.load(
-            '/models/campus_optimized.glb?v=3',
+            '/models/campus_optimized.glb?v=4',
             (gltf) => { campusPct = 100; emitTotal(); resolve(gltf); },
             (evt) => { if (evt.total > 0) { campusPct = (evt.loaded / evt.total) * 100; emitTotal(); } },
             (err) => reject(err)
@@ -650,7 +652,7 @@ export class CampusScene {
             n.startsWith('Portico_Pod') ||
             n.startsWith('ArchFix_Stair_') ||
             n.startsWith('REF_MPH_Floor') ||
-            n.startsWith('REF_WC_Floor');
+            n.startsWith('WC_New_') && n.endsWith('_Floor');
 
           const isWall =
             !isGround &&
@@ -667,6 +669,7 @@ export class CampusScene {
               n.startsWith('F1_') ||
               n.startsWith('F2_') ||
               n.startsWith('ArchFix_Wall_') ||
+              n.startsWith('WC_New_') && n.includes('_Wall_') ||
               n.startsWith('LiftCore_') ||
               n.startsWith('PERIM_') ||
               n.startsWith('Turf_Fence'));
@@ -679,6 +682,7 @@ export class CampusScene {
       });
 
       this.initLifts(root);
+      this.initWashroomMirrors(root);
       this.scene.add(root);
       this.controller.setCollidables(groundMeshes, wallMeshes);
 
@@ -725,6 +729,59 @@ export class CampusScene {
     } catch (err) {
       console.error('Asset load error:', err);
       this.callbacks.onError('Could not load 3D campus assets. Please refresh the page.');
+    }
+  }
+
+  private initWashroomMirrors(root: THREE.Object3D): void {
+    // Mount real-time planar Reflector mirrors on ALL 6 Boys & Girls washroom mirrors!
+    const box = new THREE.Box3();
+    const size = new THREE.Vector3();
+    const center = new THREE.Vector3();
+    const res = this.isMobile ? 256 : 512;
+
+    root.traverse((obj) => {
+      if (!(obj as THREE.Mesh).isMesh || !obj.name.startsWith('Mirror_WC_')) return;
+      obj.updateMatrixWorld(true);
+      box.setFromObject(obj);
+      box.getSize(size);
+      box.getCenter(center);
+
+      // In Three.js Y-up: mirror runs along Z (Blender Y), vertical along Y (Blender Z)
+      const width = Math.max(0.5, size.z);
+      const height = Math.max(0.5, size.y);
+      const isBoys = obj.name.includes('_Boys');
+
+      const geo = new THREE.PlaneGeometry(width, height);
+      const reflector = new Reflector(geo, {
+        clipBias: 0.003,
+        textureWidth: res,
+        textureHeight: res,
+        color: 0xd4dde5,
+      });
+
+      // Boys mirror sits on EAST wall facing -X; Girls mirror sits on WEST wall facing +X
+      reflector.position.set(
+        isBoys ? box.min.x - 0.006 : box.max.x + 0.006,
+        center.y,
+        center.z
+      );
+      reflector.rotation.y = isBoys ? -Math.PI / 2 : Math.PI / 2;
+      reflector.visible = false; // Enabled dynamically only when player is near!
+      this.scene.add(reflector);
+      this.wcReflectors.push({ mesh: reflector, center: center.clone() });
+    });
+  }
+
+  private updateWashroomMirrors(): void {
+    if (this.wcReflectors.length === 0) return;
+    const px = this.camera.position.x;
+    const py = this.camera.position.y;
+    const pz = this.camera.position.z;
+    for (let i = 0; i < this.wcReflectors.length; i++) {
+      const r = this.wcReflectors[i];
+      const dy = Math.abs(py - r.center.y);
+      const dSq = (px - r.center.x) ** 2 + (pz - r.center.z) ** 2;
+      r.mesh.visible = dy < 2.8 && dSq < 121.0; // within 11m & same floor -> zero FPS waste!
     }
   }
 
@@ -1273,6 +1330,7 @@ export class CampusScene {
 
     this.updateAutoDoors(delta);
     this.updateLifts(delta, pose.y);
+    this.updateWashroomMirrors();
 
     // Only move shadow camera when player travels > 2.5m (eliminates shadow shimmer & GPU stall!)
     if (
@@ -1322,6 +1380,11 @@ export class CampusScene {
     this.controller.dispose();
     this.audio.dispose();
     // Dispose GPU resources cleanly
+    for (const r of this.wcReflectors) {
+      r.mesh.getRenderTarget?.()?.dispose();
+      r.mesh.geometry?.dispose();
+    }
+    this.wcReflectors = [];
     this.envRT?.dispose();
     this.pmremGen.dispose();
     this.renderer.dispose();
