@@ -11,6 +11,7 @@ import {
 } from '../data/campusLocations';
 import { FirstPersonController, PlayerPose } from './FirstPersonController';
 import { TeacherGuide } from './TeacherGuide';
+import { PlayerAvatar } from './PlayerAvatar';
 import { AudioEngine } from './AudioEngine';
 import type { InteractionPrompt } from '../components/InteractionModal';
 import type { LiftHUDState } from '../components/LiftPanel';
@@ -70,6 +71,12 @@ export class CampusScene {
   private scene: THREE.Scene;
   private camera: THREE.PerspectiveCamera;
   private teacher: TeacherGuide;
+  private playerAvatar: PlayerAvatar;
+  private viewMode: 'fpp' | 'tpp' = 'fpp';
+  private savedLogicalCamPos = new THREE.Vector3();
+  private hasAppliedTppOffset = false;
+  private tppRaycaster = new THREE.Raycaster();
+  private wallMeshesCache: THREE.Object3D[] = [];
   private controller: FirstPersonController;
   public readonly audio: AudioEngine;
   private callbacks: SceneCallbacks;
@@ -96,8 +103,19 @@ export class CampusScene {
 
   // Proximity auto-opening doors & gates
   private autoDoors: AutoDoor[] = [];
-  // Functioning West & East Elevators (sliding doors + moving cab + player carry)
+  // Functioning West & East Elevators (sliding doors + moving cab + player carry + 3D buttons)
   private lifts: LiftUnit[] = [];
+  private liftButtonMeshes: {
+    mesh: THREE.Mesh;
+    liftId: 'west' | 'east';
+    action: '0' | '1' | '2' | 'Open' | 'Close';
+    mat: THREE.MeshStandardMaterial;
+  }[] = [];
+  private btnPointerDownPos = { x: 0, y: 0 };
+  private btnRaycaster = new THREE.Raycaster();
+  private btnNdc = new THREE.Vector2();
+  private boundBtnDown: (e: PointerEvent) => void;
+  private boundBtnUp: (e: PointerEvent) => void;
   private lastLiftEmit = 0;
   private carryingLiftId: 'west' | 'east' | null = null;
   // Interactive world props (chairs, books, computers, reception)
@@ -177,6 +195,9 @@ export class CampusScene {
     this.teacher = new TeacherGuide();
     this.scene.add(this.teacher.root);
 
+    this.playerAvatar = new PlayerAvatar();
+    this.scene.add(this.playerAvatar.root);
+
     this.controller = new FirstPersonController(this.camera, this.renderer.domElement);
     this.controller.onStep = (sprinting) => this.audio.playFootstep(sprinting);
     this.controller.onManualMove = () => {
@@ -189,7 +210,11 @@ export class CampusScene {
     this.controller.setEnabled(true);
 
     this.boundResize = this.handleResize.bind(this);
+    this.boundBtnDown = this.handleLiftBtnPointerDown.bind(this);
+    this.boundBtnUp = this.handleLiftBtnPointerUp.bind(this);
     window.addEventListener('resize', this.boundResize);
+    this.renderer.domElement.addEventListener('pointerdown', this.boundBtnDown);
+    this.renderer.domElement.addEventListener('pointerup', this.boundBtnUp);
 
     this.loadAssets();
     this.animate();
@@ -544,7 +569,7 @@ export class CampusScene {
       const [campusGltf, teacherGltf] = await Promise.all([
         new Promise<{ scene: THREE.Group; animations: THREE.AnimationClip[] }>((resolve, reject) => {
           gltfLoader.load(
-            '/models/campus_optimized.glb?v=4',
+            '/models/campus_optimized.glb?v=5',
             (gltf) => { campusPct = 100; emitTotal(); resolve(gltf); },
             (evt) => { if (evt.total > 0) { campusPct = (evt.loaded / evt.total) * 100; emitTotal(); } },
             (err) => reject(err)
@@ -652,6 +677,7 @@ export class CampusScene {
             n.startsWith('Portico_Pod') ||
             n.startsWith('ArchFix_Stair_') ||
             n.startsWith('REF_MPH_Floor') ||
+            n.startsWith('LiftFloor_') ||
             n.startsWith('WC_New_') && n.endsWith('_Floor');
 
           const isWall =
@@ -663,6 +689,11 @@ export class CampusScene {
             !lname.includes('door') &&
             !lname.includes('gate') &&
             !lname.includes('lift_cab') &&
+            !n.startsWith('LiftBtn_') &&
+            !n.startsWith('LiftPanelPlate_') &&
+            !n.startsWith('LiftBackWood_') &&
+            !n.startsWith('LiftRail') &&
+            !n.startsWith('LiftLED_') &&
             (n.startsWith('Ext_GF_') ||
               n.startsWith('Ext_Up_') ||
               n.startsWith('GF_') ||
@@ -684,6 +715,7 @@ export class CampusScene {
       this.initLifts(root);
       this.initWashroomMirrors(root);
       this.scene.add(root);
+      this.wallMeshesCache = wallMeshes;
       this.controller.setCollidables(groundMeshes, wallMeshes);
 
       if (campusGltf.animations && campusGltf.animations.length > 0) {
@@ -697,6 +729,8 @@ export class CampusScene {
         });
       }
 
+      // Clone player FPP/TPP avatar FIRST from unscaled clean template
+      this.playerAvatar.attachFromTemplate(teacherGltf.scene, teacherGltf.animations);
       this.teacher.attachModel(teacherGltf.scene, teacherGltf.animations);
       const startLoc = CAMPUS_LOCATIONS.main_gate;
       const isPortrait = this.camera.aspect < 0.85;
@@ -767,6 +801,15 @@ export class CampusScene {
       );
       reflector.rotation.y = isBoys ? -Math.PI / 2 : Math.PI / 2;
       reflector.visible = false; // Enabled dynamically only when player is near!
+
+      // Show full player avatar head inside real-time washroom mirrors even when in FPP!
+      const origBeforeRender = reflector.onBeforeRender;
+      reflector.onBeforeRender = (renderer, scene, camera, geometry, material, group) => {
+        if (this.viewMode === 'fpp') this.playerAvatar.setHeadVisible(true);
+        origBeforeRender.call(reflector, renderer, scene, camera, geometry, material, group);
+        if (this.viewMode === 'fpp') this.playerAvatar.setHeadVisible(false);
+      };
+
       this.scene.add(reflector);
       this.wcReflectors.push({ mesh: reflector, center: center.clone() });
     });
@@ -829,6 +872,96 @@ export class CampusScene {
         doors: [makePair('East', 0), makePair('East', 1), makePair('East', 2)],
       },
     ];
+
+    // Register clickable physical 3D button meshes inside both elevator cabs
+    // (glTF splits multi-material LiftBtn_* nodes into child primitives under a named Group)
+    this.liftButtonMeshes = [];
+    root.traverse((obj) => {
+      const m = obj.name.match(/^LiftBtn_(West|East)_(0|1|2|Open|Close)$/);
+      if (!m) return;
+      const liftId = m[1].toLowerCase() as 'west' | 'east';
+      const action = m[2] as '0' | '1' | '2' | 'Open' | 'Close';
+      const registerMesh = (mesh: THREE.Mesh) => {
+        const srcMat = Array.isArray(mesh.material) ? mesh.material[0] : mesh.material;
+        const std = srcMat as THREE.MeshStandardMaterial;
+        const hasIconMap = Boolean(std && std.map);
+        const mat = std ? std.clone() : new THREE.MeshStandardMaterial();
+        if (hasIconMap) {
+          mat.emissiveMap = mat.map;
+          mat.emissive.set('#ffffff');
+        }
+        mesh.material = mat;
+        this.liftButtonMeshes.push({ mesh, liftId, action, mat: hasIconMap ? mat : (null as unknown as THREE.MeshStandardMaterial) });
+      };
+      if ((obj as THREE.Mesh).isMesh) {
+        registerMesh(obj as THREE.Mesh);
+      } else {
+        obj.traverse((child) => {
+          if ((child as THREE.Mesh).isMesh) registerMesh(child as THREE.Mesh);
+        });
+      }
+    });
+  }
+
+  private handleLiftBtnPointerDown(e: PointerEvent): void {
+    this.btnPointerDownPos.x = e.clientX;
+    this.btnPointerDownPos.y = e.clientY;
+  }
+
+  private handleLiftBtnPointerUp(e: PointerEvent): void {
+    if (this.liftButtonMeshes.length === 0) return;
+    // Ignore drag-to-look releases so turning the camera never accidentally presses a button
+    const moveDist = Math.hypot(
+      e.clientX - this.btnPointerDownPos.x,
+      e.clientY - this.btnPointerDownPos.y
+    );
+    if (moveDist > 8) return;
+
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    this.btnNdc.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+    this.btnNdc.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
+    this.btnRaycaster.setFromCamera(this.btnNdc, this.camera);
+    this.btnRaycaster.far = 4.6;
+
+    const hits = this.btnRaycaster.intersectObjects(
+      this.liftButtonMeshes.map((b) => b.mesh),
+      false
+    );
+    if (hits.length === 0) return;
+    const hitBtn = this.liftButtonMeshes.find((b) => b.mesh === hits[0].object);
+    if (!hitBtn) return;
+
+    if (hitBtn.action === 'Open') {
+      const lift = this.lifts.find((l) => l.id === hitBtn.liftId);
+      if (lift && lift.phase !== 'moving') {
+        lift.phase = 'doors_opening';
+        lift.openTimer = 5.2;
+        this.audio.playChime();
+      }
+    } else if (hitBtn.action === 'Close') {
+      const lift = this.lifts.find((l) => l.id === hitBtn.liftId);
+      if (lift && (lift.phase === 'doors_open' || lift.phase === 'doors_opening')) {
+        lift.phase = 'doors_closing';
+      }
+    } else {
+      const fl = Number(hitBtn.action) as 0 | 1 | 2;
+      this.requestLiftFloor(hitBtn.liftId, fl);
+    }
+  }
+
+  public setViewMode(mode: 'fpp' | 'tpp'): void {
+    this.viewMode = mode;
+    if (mode === 'fpp' && this.hasAppliedTppOffset) {
+      this.camera.position.copy(this.savedLogicalCamPos);
+      this.hasAppliedTppOffset = false;
+    }
+    this.playerAvatar.setHeadVisible(mode === 'tpp');
+  }
+
+  public toggleViewMode(): 'fpp' | 'tpp' {
+    const next = this.viewMode === 'fpp' ? 'tpp' : 'fpp';
+    this.setViewMode(next);
+    return next;
   }
 
   public requestLiftFloor(liftId: 'west' | 'east', floor: 0 | 1 | 2): void {
@@ -881,7 +1014,7 @@ export class CampusScene {
     if (this.lifts.length === 0) return;
     const pPos = this.camera.position;
     const playerFloor = this.getFloorIndex(playerFootY);
-    const doorSlideDist = 0.96;
+    const doorSlideDist = 1.02;
     const cabSpeed = 3.2;
 
     let nearestHUD: LiftHUDState | null = null;
@@ -959,11 +1092,30 @@ export class CampusScene {
         }
       }
 
-      // Apply sliding door positions (left slides -X, right slides +X)
+      // Apply smooth cubic ease-in-out sliding door positions (left slides -X, right slides +X)
       for (let fl = 0; fl < 3; fl++) {
         const pair = lift.doors[fl];
-        if (pair.left) pair.left.position.x = pair.baseLeftX - pair.openAmount * doorSlideDist;
-        if (pair.right) pair.right.position.x = pair.baseRightX + pair.openAmount * doorSlideDist;
+        const t = pair.openAmount;
+        const eased = t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+        if (pair.left) pair.left.position.x = pair.baseLeftX - eased * doorSlideDist;
+        if (pair.right) pair.right.position.x = pair.baseRightX + eased * doorSlideDist;
+      }
+
+      // Live emissive highlight on physical 3D cab buttons!
+      for (let bi = 0; bi < this.liftButtonMeshes.length; bi++) {
+        const b = this.liftButtonMeshes[bi];
+        if (b.liftId !== lift.id || !b.mat) continue;
+        if (b.action === 'Open' || b.action === 'Close') {
+          const isOpenActive =
+            b.action === 'Open' && (lift.phase === 'doors_opening' || lift.phase === 'doors_open');
+          const isCloseActive = b.action === 'Close' && lift.phase === 'doors_closing';
+          b.mat.emissiveIntensity = isOpenActive || isCloseActive ? 2.4 : 0.9;
+        } else {
+          const fl = Number(b.action) as 0 | 1 | 2;
+          const isTarget = lift.phase === 'moving' && lift.targetFloor === fl;
+          const isHere = lift.currentFloor === fl && lift.phase !== 'moving';
+          b.mat.emissiveIntensity = isTarget ? 3.2 : isHere ? 2.2 : 0.72;
+        }
       }
 
       // Show Lift HUD panel when player is near either lift door OR inside a cab
@@ -1322,6 +1474,12 @@ export class CampusScene {
 
     const delta = Math.min(this.clock.getDelta(), 0.05);
 
+    // Restore logical eye position before physics/triggers if previous frame rendered in TPP
+    if (this.hasAppliedTppOffset) {
+      this.camera.position.copy(this.savedLogicalCamPos);
+      this.hasAppliedTppOffset = false;
+    }
+
     if (this.campusMixer) {
       this.campusMixer.update(delta * 0.65);
     }
@@ -1330,6 +1488,49 @@ export class CampusScene {
 
     this.updateAutoDoors(delta);
     this.updateLifts(delta, pose.y);
+    this.updateTeacherEscort(delta);
+    this.teacher.update(delta);
+    this.playerAvatar.update(
+      delta,
+      pose.x,
+      pose.y,
+      pose.z,
+      pose.yaw,
+      pose.moving,
+      pose.sprinting,
+      pose.seated,
+      this.viewMode
+    );
+
+    // Apply Third-Person (TPP) chase camera behind player avatar (with wall collision clamp!)
+    if (this.viewMode === 'tpp') {
+      this.savedLogicalCamPos.copy(this.camera.position);
+      const backDir = new THREE.Vector3(
+        Math.sin(pose.yaw) * Math.cos(pose.pitch * 0.45),
+        0.38 - Math.sin(pose.pitch) * 0.35,
+        Math.cos(pose.yaw) * Math.cos(pose.pitch * 0.45)
+      ).normalize();
+      let desiredDist = 3.55;
+      const anchor = new THREE.Vector3(pose.x, pose.y + 1.58, pose.z);
+      if (this.wallMeshesCache.length > 0) {
+        this.tppRaycaster.set(anchor, backDir);
+        this.tppRaycaster.near = 0.25;
+        this.tppRaycaster.far = desiredDist + 0.35;
+        const hits = this.tppRaycaster.intersectObjects(this.wallMeshesCache, false);
+        if (hits.length > 0) {
+          desiredDist = Math.max(0.85, hits[0].distance - 0.35);
+        }
+      }
+      this.camera.position.copy(anchor).addScaledVector(backDir, desiredDist);
+      const lookAhead = new THREE.Vector3(
+        pose.x - Math.sin(pose.yaw) * 4.0,
+        pose.y + 1.48 + Math.sin(pose.pitch) * 2.2,
+        pose.z - Math.cos(pose.yaw) * 4.0
+      );
+      this.camera.lookAt(lookAhead);
+      this.hasAppliedTppOffset = true;
+    }
+
     this.updateWashroomMirrors();
 
     // Only move shadow camera when player travels > 2.5m (eliminates shadow shimmer & GPU stall!)
@@ -1341,9 +1542,6 @@ export class CampusScene {
       this.sunLight.target.position.set(pose.x, pose.y, pose.z);
       this.sunLight.position.set(pose.x - 42, pose.y + 52, pose.z + 48);
     }
-
-    this.updateTeacherEscort(delta);
-    this.teacher.update(delta);
 
     const now = performance.now();
     if (now - this.lastInteractCheck > 180) {
@@ -1377,6 +1575,8 @@ export class CampusScene {
     this.disposed = true;
     cancelAnimationFrame(this.rafId);
     window.removeEventListener('resize', this.boundResize);
+    this.renderer.domElement.removeEventListener('pointerdown', this.boundBtnDown);
+    this.renderer.domElement.removeEventListener('pointerup', this.boundBtnUp);
     this.controller.dispose();
     this.audio.dispose();
     // Dispose GPU resources cleanly

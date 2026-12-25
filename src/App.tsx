@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState, useCallback } from 'react';
 import { AnimatePresence } from 'framer-motion';
+import { Eye, User } from 'lucide-react';
 import { CampusScene } from './engine/CampusScene';
 import {
   CAMPUS_LOCATIONS,
@@ -63,6 +64,7 @@ export default function App() {
   const [guideDismissed, setGuideDismissed] = useState(false);
   const [guideCollapsed, setGuideCollapsed] = useState(false);
   const [liftState, setLiftState] = useState<LiftHUDState | null>(null);
+  const [viewMode, setViewMode] = useState<'fpp' | 'tpp'>('fpp');
   const [timePreset, setTimePreset] = useState<TimePreset>('auto');
   const [resolvedTime, setResolvedTime] = useState<Exclude<TimePreset, 'auto'>>(() => {
     const hr = new Date().getHours();
@@ -227,6 +229,13 @@ export default function App() {
     setGyroEnabled(ok);
   }, []);
 
+  const handleToggleViewMode = useCallback(() => {
+    const engine = sceneRef.current;
+    if (!engine) return;
+    const next = engine.toggleViewMode();
+    setViewMode(next);
+  }, []);
+
   const handleInteract = useCallback(() => {
     const engine = sceneRef.current;
     if (!engine) return;
@@ -308,6 +317,16 @@ export default function App() {
             onNextTourStop={handleNextTourStop}
             onBackToGate={handleBackToGate}
           />
+
+          <button
+            type="button"
+            className={`view-toggle-btn ${viewMode === 'tpp' ? 'active' : ''}`}
+            onClick={handleToggleViewMode}
+            title={viewMode === 'fpp' ? 'Switch to Third-Person (TPP) camera' : 'Switch to First-Person (FPP) camera'}
+          >
+            {viewMode === 'fpp' ? <Eye size={13} /> : <User size={13} />}
+            <span>{viewMode === 'fpp' ? 'FPP' : 'TPP'}</span>
+          </button>
 
           <TimeOfDayBar
             value={timePreset}
