@@ -542,7 +542,7 @@ export class CampusScene {
       const [campusGltf, teacherGltf] = await Promise.all([
         new Promise<{ scene: THREE.Group; animations: THREE.AnimationClip[] }>((resolve, reject) => {
           gltfLoader.load(
-            '/models/campus_optimized.glb?v=2',
+            '/models/campus_optimized.glb?v=3',
             (gltf) => { campusPct = 100; emitTotal(); resolve(gltf); },
             (evt) => { if (evt.total > 0) { campusPct = (evt.loaded / evt.total) * 100; emitTotal(); } },
             (err) => reject(err)
