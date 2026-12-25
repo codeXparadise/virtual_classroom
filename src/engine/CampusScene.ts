@@ -95,6 +95,7 @@ export class CampusScene {
   private pmremGen: THREE.PMREMGenerator;
   private envRT: THREE.WebGLRenderTarget | null = null;
   private currentResolvedTime: ResolvedTime = 'morning';
+  private sunDir = new THREE.Vector3(-0.52, 0.65, 0.55).normalize();
   private clock = new THREE.Clock();
   private rafId = 0;
   private campusMixer: THREE.AnimationMixer | null = null;
@@ -183,7 +184,7 @@ export class CampusScene {
     const maxDpr = this.isMobile ? 1.25 : 1.5;
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, maxDpr));
     this.renderer.shadowMap.enabled = true;
-    this.renderer.shadowMap.type = THREE.PCFShadowMap;
+    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 0.82;
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
@@ -247,15 +248,16 @@ export class CampusScene {
     this.sunLight.castShadow = true;
     const smSize = this.isMobile ? 1024 : 2048;
     this.sunLight.shadow.mapSize.set(smSize, smSize);
-    this.sunLight.shadow.camera.near = 20;
-    this.sunLight.shadow.camera.far = 165;
-    const d = this.isMobile ? 44 : 58;
+    this.sunLight.shadow.camera.near = 18;
+    this.sunLight.shadow.camera.far = 170;
+    const d = this.isMobile ? 42 : 52;
     this.sunLight.shadow.camera.left = -d;
     this.sunLight.shadow.camera.right = d;
     this.sunLight.shadow.camera.top = d;
     this.sunLight.shadow.camera.bottom = -d;
-    this.sunLight.shadow.bias = -0.0022;
-    this.sunLight.shadow.normalBias = 0.12;
+    this.sunLight.shadow.bias = 0.00025;
+    this.sunLight.shadow.normalBias = 0.04;
+    this.sunLight.shadow.radius = 2.5;
     this.scene.add(this.sunLight);
     this.scene.add(this.sunLight.target);
 
@@ -327,8 +329,8 @@ export class CampusScene {
         hemiSky: '#a8d0f2', hemiGround: '#4a5640', hemiInt: 0.62,
         fillCol: '#9bc0e8', fillInt: 0.36,
         bg: '#84aecd', fogCol: '#a6c0d6', fogDens: 0.0022,
-        envInt: 0.36, exposure: 0.82,
-        atriumInt: 18, lampInt: 0, winEmissive: 0.0, starOp: 0.0,
+        envInt: 0.36, exposure: 0.80,
+        atriumInt: 12, lampInt: 0, winEmissive: 0.0, starOp: 0.0,
       },
       noon: {
         turb: 3.4, ray: 1.35, mie: 0.0035, mieG: 0.78,
@@ -337,28 +339,28 @@ export class CampusScene {
         hemiSky: '#bad8f5', hemiGround: '#505b46', hemiInt: 0.68,
         fillCol: '#a5c8eb', fillInt: 0.42,
         bg: '#6d9ed0', fogCol: '#9fbcd6', fogDens: 0.0018,
-        envInt: 0.38, exposure: 0.78,
-        atriumInt: 14, lampInt: 0, winEmissive: 0.0, starOp: 0.0,
+        envInt: 0.38, exposure: 0.76,
+        atriumInt: 10, lampInt: 0, winEmissive: 0.0, starOp: 0.0,
       },
       evening: {
-        turb: 8.6, ray: 3.2, mie: 0.011, mieG: 0.88,
-        elev: 7.5, azim: -68,
-        sunCol: '#ff9d5c', sunInt: 2.35,
-        hemiSky: '#8fa0cc', hemiGround: '#3d3028', hemiInt: 0.46,
-        fillCol: '#7482b8', fillInt: 0.32,
-        bg: '#524b6e', fogCol: '#8a6c70', fogDens: 0.0029,
-        envInt: 0.30, exposure: 0.86,
-        atriumInt: 38, lampInt: 26, winEmissive: 0.55, starOp: 0.25,
+        turb: 7.4, ray: 2.6, mie: 0.008, mieG: 0.85,
+        elev: 10.0, azim: -68,
+        sunCol: '#ffd0a1', sunInt: 1.85,
+        hemiSky: '#c2cde0', hemiGround: '#4a4038', hemiInt: 0.62,
+        fillCol: '#b6c2d9', fillInt: 0.45,
+        bg: '#5d5673', fogCol: '#8b7780', fogDens: 0.0024,
+        envInt: 0.28, exposure: 0.80,
+        atriumInt: 16, lampInt: 24, winEmissive: 0.48, starOp: 0.22,
       },
       night: {
         turb: 1.8, ray: 0.35, mie: 0.002, mieG: 0.70,
         elev: 28, azim: 42, // Moonlight!
         sunCol: '#8fb2e6', sunInt: 0.68,
-        hemiSky: '#1c2b4a', hemiGround: '#0e1420', hemiInt: 0.36,
-        fillCol: '#364d78', fillInt: 0.22,
+        hemiSky: '#1c2b4a', hemiGround: '#0e1420', hemiInt: 0.38,
+        fillCol: '#364d78', fillInt: 0.26,
         bg: '#081020', fogCol: '#0d1629', fogDens: 0.0034,
-        envInt: 0.14, exposure: 0.96,
-        atriumInt: 68, lampInt: 62, winEmissive: 1.15, starOp: 0.92,
+        envInt: 0.14, exposure: 0.90,
+        atriumInt: 28, lampInt: 62, winEmissive: 1.15, starOp: 0.92,
       },
     } as const;
 
@@ -374,6 +376,7 @@ export class CampusScene {
       THREE.MathUtils.degToRad(90 - c.elev),
       THREE.MathUtils.degToRad(c.azim)
     );
+    this.sunDir.copy(sunVec).normalize();
     skyU['sunPosition'].value.copy(sunVec);
     this.sky.visible = mode !== 'night';
 
@@ -620,7 +623,8 @@ export class CampusScene {
           const lname = n.toLowerCase();
           const isGlass = lname.includes('glass') || lname.includes('window');
 
-          // ONLY major architectural structures cast shadows -> massive GPU speedup!
+          // ONLY major EXTERIOR architectural structures cast shadows
+          // (Interior pillars/walls excluded -> ZERO self-shadowing zebra acne inside!)
           const isMajorShadowCaster =
             !isGlass &&
             (n.startsWith('Ext_') ||
@@ -634,10 +638,28 @@ export class CampusScene {
               n.startsWith('Gate_Pier') ||
               n.startsWith('Main_Gate_') ||
               n.startsWith('PERIM_') ||
-              n.startsWith('Car_') ||
-              n.startsWith('Rotunda_Col'));
+              n.startsWith('Car_'));
           mesh.castShadow = isMajorShadowCaster;
-          mesh.receiveShadow = !lname.includes('line') && !lname.includes('dash') && !lname.includes('text');
+
+          // Exclude interior walls, columns, ceilings & doors from exterior sun shadow-map receiving
+          // -> completely eliminates blotchy zebra acne stripes on pillars, walls & washrooms!
+          const isInteriorNoSunShadow =
+            n.startsWith('Rotunda_Col') ||
+            n.startsWith('GF_') ||
+            n.startsWith('F1_') ||
+            n.startsWith('F2_') ||
+            n.startsWith('ArchFix_Wall_') ||
+            n.startsWith('WC_New_') ||
+            n.startsWith('LiftCore_') ||
+            n.startsWith('Ceil_') ||
+            n.startsWith('Door_') ||
+            n.startsWith('Reception_') ||
+            n.startsWith('Slab_');
+          mesh.receiveShadow =
+            !isInteriorNoSunShadow &&
+            !lname.includes('line') &&
+            !lname.includes('dash') &&
+            !lname.includes('text');
 
           if (mesh.material) {
             const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
@@ -682,8 +704,34 @@ export class CampusScene {
               } else if ('roughness' in sm) {
                 // Enforce realistic matte finish on ALL walls, pillars, stone, brick, ceilings, wood & roads!
                 const isTile = mn.includes('corridor_floor') || mn.includes('marble');
-                sm.roughness = isTile ? Math.max(sm.roughness, 0.48) : Math.max(sm.roughness, 0.76);
-                sm.envMapIntensity = isTile ? 0.34 : 0.18;
+                sm.roughness = isTile ? Math.max(sm.roughness, 0.56) : Math.max(sm.roughness, 0.82);
+                sm.envMapIntensity = isTile ? 0.28 : 0.16;
+
+                // CRITICAL: Blender glTF-exported wavy normal/bump maps on plaster walls, pillars,
+                // trim & doors caused stark orange/blue camouflage patches under directional lights!
+                const isSmoothArch =
+                  mn.includes('interior_wall') ||
+                  mn.includes('pillar') ||
+                  mn.includes('plaster') ||
+                  mn.includes('trim_cream') ||
+                  mn.includes('limestone') ||
+                  mn.includes('door_panel') ||
+                  mn.includes('marble') ||
+                  mn.includes('wood_oak') ||
+                  mn.includes('light_brown_wood');
+                if (isSmoothArch) {
+                  if (sm.normalMap) {
+                    sm.normalMap = null;
+                    sm.needsUpdate = true;
+                  }
+                  if (sm.bumpMap) {
+                    sm.bumpMap = null;
+                    sm.needsUpdate = true;
+                  }
+                } else {
+                  if (sm.normalMap) sm.normalScale.set(0.25, 0.25);
+                  if (sm.bumpMap) sm.bumpScale = Math.min(sm.bumpScale || 0.02, 0.02);
+                }
               }
             }
           }
@@ -1249,8 +1297,8 @@ export class CampusScene {
         (dTSq < tdSq && dyT < 2.8);
 
       const target = shouldOpen ? d.openAngle : 0;
-      const stiffness = d.isMainGate ? 16.0 : 22.0;
-      const damping = d.isMainGate ? 8.2 : 9.6; // Critically damped -> ZERO bounce or jerk!
+      const stiffness = 28.0;
+      const damping = 10.6; // Crisp critically-damped smooth open/close with zero bounce!
 
       const force = (target - d.currentAngle) * stiffness - d.angularVelocity * damping;
       d.angularVelocity += force * dt;
@@ -1715,30 +1763,36 @@ export class CampusScene {
       }
     );
 
-    // Apply Third-Person (TPP) chase camera behind player avatar (with wall collision clamp!)
+    // Apply clean over-the-shoulder Third-Person (TPP) camera (NEVER shoots up above balconies!)
     if (this.viewMode === 'tpp') {
       this.savedLogicalCamPos.copy(this.camera.position);
+      const horizBack = Math.cos(THREE.MathUtils.clamp(pose.pitch, -0.35, 0.35));
+      const vertOffset = THREE.MathUtils.clamp(0.14 - pose.pitch * 0.22, 0.06, 0.26);
       const backDir = new THREE.Vector3(
-        Math.sin(pose.yaw) * Math.cos(pose.pitch * 0.45),
-        0.38 - Math.sin(pose.pitch) * 0.35,
-        Math.cos(pose.yaw) * Math.cos(pose.pitch * 0.45)
+        Math.sin(pose.yaw) * horizBack,
+        vertOffset,
+        Math.cos(pose.yaw) * horizBack
       ).normalize();
-      let desiredDist = 3.55;
-      const anchor = new THREE.Vector3(pose.x, pose.y + 1.58, pose.z);
+      let desiredDist = 2.75;
+      const anchor = new THREE.Vector3(pose.x, pose.y + 1.56, pose.z);
       if (this.wallMeshesCache.length > 0) {
         this.tppRaycaster.set(anchor, backDir);
-        this.tppRaycaster.near = 0.25;
-        this.tppRaycaster.far = desiredDist + 0.35;
+        this.tppRaycaster.near = 0.22;
+        this.tppRaycaster.far = desiredDist + 0.3;
         const hits = this.tppRaycaster.intersectObjects(this.wallMeshesCache, false);
         if (hits.length > 0) {
-          desiredDist = Math.max(0.85, hits[0].distance - 0.35);
+          desiredDist = Math.max(0.85, hits[0].distance - 0.3);
         }
       }
       this.camera.position.copy(anchor).addScaledVector(backDir, desiredDist);
+      // Keep camera safely below indoor ceiling height
+      if (this.camera.position.y > pose.y + 2.45) {
+        this.camera.position.y = pose.y + 2.45;
+      }
       const lookAhead = new THREE.Vector3(
-        pose.x - Math.sin(pose.yaw) * 4.0,
-        pose.y + 1.48 + Math.sin(pose.pitch) * 2.2,
-        pose.z - Math.cos(pose.yaw) * 4.0
+        pose.x - Math.sin(pose.yaw) * 4.5,
+        pose.y + 1.48 + THREE.MathUtils.clamp(pose.pitch, -0.45, 0.45) * 1.8,
+        pose.z - Math.cos(pose.yaw) * 4.5
       );
       this.camera.lookAt(lookAhead);
       this.hasAppliedTppOffset = true;
@@ -1746,14 +1800,14 @@ export class CampusScene {
 
     this.updateWashroomMirrors();
 
-    // Only move shadow camera when player travels > 2.5m (eliminates shadow shimmer & GPU stall!)
+    // Follow active time-of-day sun direction (NOT a hardcoded angle!)
     if (
       this.sunLight &&
       Math.hypot(pose.x - this.lastSunAnchor.x, pose.z - this.lastSunAnchor.z) > 2.5
     ) {
       this.lastSunAnchor.set(pose.x, pose.y, pose.z);
       this.sunLight.target.position.set(pose.x, pose.y, pose.z);
-      this.sunLight.position.set(pose.x - 42, pose.y + 52, pose.z + 48);
+      this.sunLight.position.copy(this.sunDir).multiplyScalar(92).add(this.sunLight.target.position);
     }
 
     const now = performance.now();

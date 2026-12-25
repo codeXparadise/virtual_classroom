@@ -151,7 +151,6 @@ export default function App() {
     if (!target || !engine) return;
 
     setManualFloorLock(false);
-    setCurrentLocation(target);
     setActiveTarget(target);
     setSelectedFloor(target.floor);
     setActiveModal(null);
@@ -159,7 +158,7 @@ export default function App() {
     setGuideCollapsed(false);
     engine.navigateTo(locationId);
     setActivePath(engine.getActivePath());
-    engine.audio.speak(`Follow me! Walk along the golden path to ${target.name}.`);
+    engine.audio.speak(`Follow me! Walk along the golden arrows to ${target.name}.`);
   }, []);
 
   const handleToggleAutoFollow = useCallback(() => {
