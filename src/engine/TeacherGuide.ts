@@ -255,12 +255,10 @@ export class TeacherGuide {
       this.addBoneDelta(this.bones.head, Math.sin(t * 4.2) * 0.055 * w, Math.cos(t * 1.8) * 0.08 * w, 0);
     }
 
-    // 3. Smooth right-arm door-opening reach gesture!
+    // 3. Subtle natural right-hand door nudge (no torso twitch!)
     if (this.doorReachSmooth > 0.02) {
       const w = this.doorReachSmooth;
-      this.addBoneDelta(this.bones.rightArm, -1.05 * w, 0.14 * w, 0.12 * w);
-      this.addBoneDelta(this.bones.rightForeArm, -0.35 * w, 0, 0);
-      this.addBoneDelta(this.bones.spine, 0.08 * w, -0.1 * w, 0);
+      this.addBoneDelta(this.bones.rightForeArm, -0.38 * w, 0, 0);
     }
 
     // 4. Holding & reading a book from the Library!

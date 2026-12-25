@@ -255,12 +255,10 @@ export class PlayerAvatar {
       this.addBoneDelta(this.bones.rightForeArm, -0.68 * w, 0, 0);
     }
 
-    // 2. Door-opening right-hand reach
+    // 2. Subtle forearm door push (no torso twitch or weird movement near doors!)
     if (this.doorSmooth > 0.02 && !seated) {
       const w = this.doorSmooth;
-      this.addBoneDelta(this.bones.rightArm, -1.0 * w, 0.12 * w, 0.1 * w);
-      this.addBoneDelta(this.bones.rightForeArm, -0.32 * w, 0, 0);
-      this.addBoneDelta(this.bones.spine, 0.07 * w, -0.08 * w, 0);
+      this.addBoneDelta(this.bones.rightForeArm, -0.34 * w, 0, 0);
     }
 
     // 3. Holding open library book

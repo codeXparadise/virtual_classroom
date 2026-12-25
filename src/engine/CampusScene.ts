@@ -403,10 +403,10 @@ export class CampusScene {
     }
     this.renderer.toneMappingExposure = c.exposure;
 
-    // Warm window glow & glowing exterior lamp globes at Evening/Night
+    // Subtle translucent evening/night warm window glow (never blinding white!)
     for (const wm of this.windowMats) {
       wm.emissive.set('#ffcf86');
-      wm.emissiveIntensity = c.winEmissive;
+      wm.emissiveIntensity = mode === 'night' ? 0.36 : mode === 'evening' ? 0.18 : 0.0;
     }
     for (const lm of this.lampMats) {
       lm.emissive.set('#ffe0a3');
@@ -501,7 +501,8 @@ export class CampusScene {
       currentAngle: 0,
       angularVelocity: 0,
       worldPos,
-      triggerDist: isMainGate ? 9.5 : isFrontDoor || isRearDoor ? 6.8 : isStallDoor ? 2.9 : 5.2,
+      // Open ONLY when standing right close to the door!
+      triggerDist: isMainGate ? 4.4 : isFrontDoor || isRearDoor ? 2.8 : isStallDoor ? 1.55 : 2.15,
       isMainGate,
     });
   }
@@ -578,7 +579,7 @@ export class CampusScene {
       const [campusGltf, teacherGltf] = await Promise.all([
         new Promise<{ scene: THREE.Group; animations: THREE.AnimationClip[] }>((resolve, reject) => {
           gltfLoader.load(
-            '/models/campus_optimized.glb?v=6',
+            '/models/campus_optimized.glb?v=7',
             (gltf) => { campusPct = 100; emitTotal(); resolve(gltf); },
             (evt) => { if (evt.total > 0) { campusPct = (evt.loaded / evt.total) * 100; emitTotal(); } },
             (err) => reject(err)
@@ -651,10 +652,15 @@ export class CampusScene {
                 mn.includes('mirror');
 
               if (isMatGlass && 'roughness' in sm) {
+                // Realistic translucent blue-slate see-through glass (NO bright white slabs!)
                 sm.side = THREE.DoubleSide;
-                sm.roughness = 0.06;
-                sm.metalness = 0.25;
-                sm.envMapIntensity = 1.25;
+                sm.transparent = true;
+                sm.opacity = 0.30;
+                sm.depthWrite = false;
+                sm.color.set('#4c6b82');
+                sm.roughness = 0.14;
+                sm.metalness = 0.08;
+                sm.envMapIntensity = 0.45;
                 if (!this.windowMats.includes(sm)) this.windowMats.push(sm);
               } else if (isLampGlobe && 'emissive' in sm) {
                 if (!this.lampMats.includes(sm)) this.lampMats.push(sm);
@@ -687,6 +693,7 @@ export class CampusScene {
             n.startsWith('ArchFix_Stair_') ||
             n.startsWith('REF_MPH_Floor') ||
             n.startsWith('LiftFloor_') ||
+            n.startsWith('LiftThreshold_') ||
             n.startsWith('WC_New_') && n.endsWith('_Floor');
 
           const isWall =
@@ -1179,17 +1186,17 @@ export class CampusScene {
 
       const dPSq = dxP * dxP + dzP * dzP;
       const dTSq = dxT * dxT + dzT * dzT;
-      if (dPSq < 6.2 && dyP < 2.8) nearPlayerDoor = 1;
-      if (dTSq < 6.2 && dyT < 2.8) nearTeacherDoor = 1;
+      if (dPSq < 2.25 && dyP < 2.4) nearPlayerDoor = 1;
+      if (dTSq < 2.25 && dyT < 2.4) nearTeacherDoor = 1;
 
       const tdSq = d.triggerDist * d.triggerDist;
       const shouldOpen =
-        (dPSq < tdSq && dyP < 3.6) ||
-        (dTSq < tdSq && dyT < 3.6);
+        (dPSq < tdSq && dyP < 2.8) ||
+        (dTSq < tdSq && dyT < 2.8);
 
       const target = shouldOpen ? d.openAngle : 0;
-      const stiffness = d.isMainGate ? 11.0 : shouldOpen ? 19.0 : 12.5;
-      const damping = d.isMainGate ? 6.2 : shouldOpen ? 7.6 : 6.8;
+      const stiffness = d.isMainGate ? 16.0 : 22.0;
+      const damping = d.isMainGate ? 8.2 : 9.6; // Critically damped -> ZERO bounce or jerk!
 
       const force = (target - d.currentAngle) * stiffness - d.angularVelocity * damping;
       d.angularVelocity += force * dt;
@@ -1416,7 +1423,7 @@ export class CampusScene {
 
     this.activePath = waypoints;
     const curvePts = waypoints.map((p) => new THREE.Vector3(p.x, p.y, p.z));
-    this.activeCurve = new THREE.CatmullRomCurve3(curvePts, false, 'centripetal', 0.35);
+    this.activeCurve = new THREE.CatmullRomCurve3(curvePts, false, 'catmullrom', 0.12);
     this.activeCurveLen = Math.max(2, this.activeCurve.getLength());
     this.teacherProgress = 0;
 
@@ -1431,6 +1438,21 @@ export class CampusScene {
     }
   }
 
+  private hasClearLineTo(fromX: number, fromY: number, fromZ: number, toX: number, toZ: number): boolean {
+    if (this.wallMeshesCache.length === 0) return true;
+    const dx = toX - fromX;
+    const dz = toZ - fromZ;
+    const dist = Math.hypot(dx, dz);
+    if (dist < 0.2) return true;
+    const orig = new THREE.Vector3(fromX, fromY + 1.0, fromZ);
+    const dir = new THREE.Vector3(dx / dist, 0, dz / dist);
+    this.teacherRaycaster.set(orig, dir);
+    this.teacherRaycaster.near = 0.15;
+    this.teacherRaycaster.far = Math.max(0.2, dist - 0.35);
+    const hits = this.teacherRaycaster.intersectObjects(this.wallMeshesCache, false);
+    return !hits.some((h) => !h.face || Math.abs(h.face.normal.y) < 0.65);
+  }
+
   private moveTeacherSafe(targetX: number, targetZ: number, curY: number, speed: number, dt: number): boolean {
     const tPos = this.teacher.getPosition();
     const dx = targetX - tPos.x;
@@ -1443,21 +1465,23 @@ export class CampusScene {
 
     let moveX = nx * step;
     let moveZ = nz * step;
-    const clearance = 0.56;
+    const clearance = 0.64;
 
     if (this.wallMeshesCache.length > 0) {
-      const orig = new THREE.Vector3(tPos.x, curY + 0.95, tPos.z);
-      if (Math.abs(moveX) > 0.001) {
-        this.teacherRaycaster.set(orig, new THREE.Vector3(Math.sign(moveX), 0, 0));
-        this.teacherRaycaster.far = clearance;
-        const hitX = this.teacherRaycaster.intersectObjects(this.wallMeshesCache, false);
-        if (hitX.some((h) => !h.face || Math.abs(h.face.normal.y) < 0.65)) moveX = 0;
-      }
-      if (Math.abs(moveZ) > 0.001) {
-        this.teacherRaycaster.set(orig, new THREE.Vector3(0, 0, Math.sign(moveZ)));
-        this.teacherRaycaster.far = clearance;
-        const hitZ = this.teacherRaycaster.intersectObjects(this.wallMeshesCache, false);
-        if (hitZ.some((h) => !h.face || Math.abs(h.face.normal.y) < 0.65)) moveZ = 0;
+      for (const hOff of [0.65, 1.25]) {
+        const orig = new THREE.Vector3(tPos.x, curY + hOff, tPos.z);
+        if (Math.abs(moveX) > 0.001) {
+          this.teacherRaycaster.set(orig, new THREE.Vector3(Math.sign(moveX), 0, 0));
+          this.teacherRaycaster.far = clearance;
+          const hitX = this.teacherRaycaster.intersectObjects(this.wallMeshesCache, false);
+          if (hitX.some((h) => !h.face || Math.abs(h.face.normal.y) < 0.65)) moveX = 0;
+        }
+        if (Math.abs(moveZ) > 0.001) {
+          this.teacherRaycaster.set(orig, new THREE.Vector3(0, 0, Math.sign(moveZ)));
+          this.teacherRaycaster.far = clearance;
+          const hitZ = this.teacherRaycaster.intersectObjects(this.wallMeshesCache, false);
+          if (hitZ.some((h) => !h.face || Math.abs(h.face.normal.y) < 0.65)) moveZ = 0;
+        }
       }
     }
 
@@ -1468,8 +1492,11 @@ export class CampusScene {
     const nextX = tPos.x + moveX;
     const nextZ = tPos.z + moveZ;
     const gY = this.controller.sampleGroundAt(nextX, curY, nextZ);
-    const footY = gY !== null && Math.abs(gY - curY) < 1.8 ? gY : curY;
-    this.teacher.setPosition(nextX, footY, nextZ);
+    // Strict ground check: NEVER float off ledges or walk through air!
+    if (gY === null || Math.abs(gY - curY) > 0.72) {
+      return false;
+    }
+    this.teacher.setPosition(nextX, gY, nextZ);
     this.teacher.facePoint(tPos.x + nx * 2, tPos.z + nz * 2);
     return true;
   }
@@ -1480,24 +1507,19 @@ export class CampusScene {
     const pZ = this.camera.position.z;
     const distToPlayer = Math.hypot(pX - tPos.x, pZ - tPos.z);
 
-    // Idle companion tracking: keep the teacher ALWAYS naturally following near the player!
+    // Idle companion tracking: strictly line-of-sight & same floor (ZERO wall passthrough, ZERO teleporting!)
     if (!this.activeCurve || !this.activeTarget || this.arrivedAtTarget) {
       const floorGap = Math.abs(playerFootY - tPos.y);
-      if (floorGap > 2.4 && distToPlayer > 1.8) {
-        // Player climbed stairs or took the lift to a different floor -> rejoin safely beside them!
-        const sideX = pX + Math.cos(playerYaw) * 2.1;
-        const sideZ = pZ - Math.sin(playerYaw) * 2.1;
-        const gY = this.controller.sampleGroundAt(sideX, playerFootY, sideZ) ?? playerFootY;
-        this.teacher.setPosition(sideX, gY, sideZ);
-        this.teacher.facePoint(pX, pZ, true);
+      if (floorGap > 1.8) {
+        // Never fly or teleport across floors — stay grounded on current landing & wait!
         this.teacher.setWalking(false);
+        this.teacher.facePoint(pX, pZ);
         return;
       }
-      if (distToPlayer > 5.0) {
-        // Walk naturally toward a comfortable companion offset beside/in front of the player
-        const goalX = pX + Math.cos(playerYaw) * 2.2 - Math.sin(playerYaw) * 1.4;
-        const goalZ = pZ - Math.sin(playerYaw) * 2.2 - Math.cos(playerYaw) * 1.4;
-        const moved = this.moveTeacherSafe(goalX, goalZ, tPos.y, 4.1, dt);
+      if (distToPlayer > 4.2 && this.hasClearLineTo(tPos.x, tPos.y, tPos.z, pX, pZ)) {
+        const goalX = pX + Math.cos(playerYaw) * 2.1 - Math.sin(playerYaw) * 1.2;
+        const goalZ = pZ - Math.sin(playerYaw) * 2.1 - Math.cos(playerYaw) * 1.2;
+        const moved = this.moveTeacherSafe(goalX, goalZ, tPos.y, 4.0, dt);
         this.teacher.setWalking(moved);
         if (!moved) this.teacher.facePoint(pX, pZ);
       } else {

@@ -445,13 +445,19 @@ export class FirstPersonController {
 
   public sampleGroundAt(x: number, currentFootY: number, z: number): number | null {
     if (this.groundCollidables.length === 0) return null;
-    _origin.set(x, currentFootY + 1.45, z);
+    _origin.set(x, currentFootY + 1.25, z);
     this.raycaster.set(_origin, _down);
-    this.raycaster.near = 0.05;
-    this.raycaster.far = 4.2;
+    this.raycaster.near = 0.04;
+    this.raycaster.far = 3.2;
     const hits = this.raycaster.intersectObjects(this.groundCollidables, false);
     if (hits.length > 0) {
-      return hits[0].point.y;
+      // Pick the highest walkable surface within step height above feet (prevents jumping onto ceilings/roofs!)
+      for (let i = 0; i < hits.length; i++) {
+        const y = hits[i].point.y;
+        if (y <= currentFootY + 0.72) {
+          return y;
+        }
+      }
     }
     return null;
   }
@@ -576,13 +582,19 @@ export class FirstPersonController {
       } else if (!skipGroundSample) {
         this.groundSampleCooldown -= dt;
         if (movedXZ || this.groundSampleCooldown <= 0) {
-          this.groundSampleCooldown = movedXZ ? 0.03 : 0.25;
+          this.groundSampleCooldown = movedXZ ? 0.025 : 0.18;
           const sampledY = this.sampleGroundAt(this.camera.position.x, this.baseGroundY, this.camera.position.z);
           if (sampledY !== null) {
-            this.baseGroundY = THREE.MathUtils.lerp(this.baseGroundY, sampledY, Math.min(1, dt * 11));
-          } else {
-            this.baseGroundY = THREE.MathUtils.lerp(this.baseGroundY, 0, Math.min(1, dt * 2.5));
+            const dy = sampledY - this.baseGroundY;
+            if (Math.abs(dy) <= 0.75) {
+              // Smooth open-world stair & threshold stepping (ZERO floating, ZERO sudden drop!)
+              this.baseGroundY = THREE.MathUtils.lerp(this.baseGroundY, sampledY, Math.min(1, dt * 15));
+            } else if (dy < -0.75) {
+              // Real open-world drop only (never teleport through floors or fall on tiny lift seams!)
+              this.baseGroundY = Math.max(sampledY, this.baseGroundY - 5.2 * dt);
+            }
           }
+          // NOTE: If sampleGroundAt returns null (tiny seam), hold current valid floor instead of dropping to 0!
         }
       }
 

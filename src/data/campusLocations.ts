@@ -389,9 +389,75 @@ export const MAP_PINS_BY_FLOOR: Record<FloorId, CampusLocation[]> = {
 };
 
 /**
- * Generates clean, glitch-free intermediate waypoints between two campus locations
- * so the 3D teacher and camera travel through doors, rotunda, and stairs naturally.
+ * Generates exact floor-grounded, doorway-aligned waypoints using the REAL
+ * U-shaped zig-zag switchback staircases (GF <-> F1 <-> F2) so neither the
+ * teacher guide nor directional arrows ever float or clip through walls/slabs.
+ * Remember Blender -> Three.js mapping: (x, y, z)_B -> (x, z, -y)_T.
  */
+function pushWestZigZagGFtoF1(pts: Vec3Tuple[], goingUp: boolean): void {
+  // ArchFix_Stair_W_G1: Entry z=+5.80, Mid-Landing z=-2.55 (y=2.53), Outer x=-12.23, Inner x=-10.97
+  const route: Vec3Tuple[] = goingUp
+    ? [
+        { x: -12.23, y: 0.06, z: 6.45 },
+        { x: -12.23, y: 0.06, z: 5.8 },
+        { x: -12.23, y: 1.3, z: 1.6 },
+        { x: -12.23, y: 2.53, z: -2.2 },
+        { x: -12.23, y: 2.53, z: -2.75 },
+        { x: -10.97, y: 2.53, z: -2.75 },
+        { x: -10.97, y: 2.53, z: -2.2 },
+        { x: -10.97, y: 3.76, z: 1.6 },
+        { x: -10.97, y: 5.01, z: 5.8 },
+        { x: -10.97, y: 5.01, z: 6.85 },
+      ]
+    : [
+        { x: -10.97, y: 5.01, z: 6.85 },
+        { x: -10.97, y: 5.01, z: 5.8 },
+        { x: -10.97, y: 3.76, z: 1.6 },
+        { x: -10.97, y: 2.53, z: -2.2 },
+        { x: -10.97, y: 2.53, z: -2.75 },
+        { x: -12.23, y: 2.53, z: -2.75 },
+        { x: -12.23, y: 2.53, z: -2.2 },
+        { x: -12.23, y: 1.3, z: 1.6 },
+        { x: -12.23, y: 0.06, z: 5.8 },
+        { x: -12.23, y: 0.06, z: 6.45 },
+      ];
+  pts.push(...route);
+}
+
+function pushWestZigZagF1toF2(pts: Vec3Tuple[], goingUp: boolean): void {
+  // ArchFix_Stair_W_12: Entry z=+6.30, Mid-Landing z=+13.40 (y=7.40), Outer x=-12.23, Inner x=-10.97
+  const route: Vec3Tuple[] = goingUp
+    ? [
+        { x: -12.23, y: 5.01, z: 5.65 },
+        { x: -12.23, y: 5.01, z: 6.3 },
+        { x: -12.23, y: 6.2, z: 9.8 },
+        { x: -12.23, y: 7.41, z: 13.0 },
+        { x: -12.23, y: 7.41, z: 13.5 },
+        { x: -10.97, y: 7.41, z: 13.5 },
+        { x: -10.97, y: 7.41, z: 13.0 },
+        { x: -10.97, y: 8.6, z: 9.8 },
+        { x: -10.97, y: 9.81, z: 6.3 },
+        { x: -10.97, y: 9.81, z: 5.4 },
+      ]
+    : [
+        { x: -10.97, y: 9.81, z: 5.4 },
+        { x: -10.97, y: 9.81, z: 6.3 },
+        { x: -10.97, y: 8.6, z: 9.8 },
+        { x: -10.97, y: 7.41, z: 13.0 },
+        { x: -10.97, y: 7.41, z: 13.5 },
+        { x: -12.23, y: 7.41, z: 13.5 },
+        { x: -12.23, y: 7.41, z: 13.0 },
+        { x: -12.23, y: 6.2, z: 9.8 },
+        { x: -12.23, y: 5.01, z: 6.3 },
+        { x: -12.23, y: 5.01, z: 5.65 },
+      ];
+  pts.push(...route);
+}
+
+function floorSlabY(fl: FloorId): number {
+  return fl === '2' ? 9.81 : fl === '1' ? 5.01 : 0.06;
+}
+
 export function buildNavigationWaypoints(
   fromPos: Vec3Tuple,
   fromFloor: FloorId,
@@ -401,60 +467,80 @@ export function buildNavigationWaypoints(
 
   const isExteriorSouth = fromPos.z > 22;
   const targetIsExteriorSouth = target.pos.z > 22;
-
   const isExteriorNorth = fromPos.z < -22;
   const targetIsExteriorNorth = target.pos.z < -22;
 
-  // Step 1: If starting outside the main gate and entering the building, pass through front doors
+  // Step 1: Enter through main front doors if starting outside south
   if (isExteriorSouth && !targetIsExteriorSouth && target.id !== 'sports_turf') {
-    pts.push({ x: 0, y: 0.1, z: 36 });
-    pts.push({ x: 0, y: 0.5, z: 19.5 });
-    pts.push({ x: 0, y: 0.85, z: 8.5 });
+    pts.push({ x: 0, y: 0.06, z: 36 });
+    pts.push({ x: 0, y: 0.06, z: 19.0 });
+    pts.push({ x: 0, y: 0.06, z: 8.5 });
   }
 
-  // Step 2: If leaving to main gate from inside
-  if (!isExteriorSouth && targetIsExteriorSouth) {
-    if (fromFloor !== 'G') {
-      pts.push({ x: -10.8, y: fromFloor === '2' ? 10.0 : 5.2, z: -2.0 });
-      pts.push({ x: -11.2, y: 3.0, z: -4.2 });
-      pts.push({ x: -6.0, y: 0.85, z: 4.5 });
+  // Step 2: Walk down real zig-zag stairs if transitioning floors
+  const effectiveFromFloor: FloorId = isExteriorSouth ? 'G' : fromFloor;
+  const effectiveTargetFloor: FloorId = targetIsExteriorSouth || targetIsExteriorNorth ? 'G' : target.floor;
+
+  if (effectiveFromFloor !== effectiveTargetFloor) {
+    const startY = floorSlabY(effectiveFromFloor);
+    // Walk cleanly into West atrium hub first (clear of rotunda columns)
+    pts.push({ x: -8.5, y: startY, z: 6.8 });
+
+    if (effectiveFromFloor === 'G' && effectiveTargetFloor === '1') {
+      pushWestZigZagGFtoF1(pts, true);
+    } else if (effectiveFromFloor === 'G' && effectiveTargetFloor === '2') {
+      pushWestZigZagGFtoF1(pts, true);
+      pts.push({ x: -11.6, y: 5.01, z: 5.9 });
+      pushWestZigZagF1toF2(pts, true);
+    } else if (effectiveFromFloor === '1' && effectiveTargetFloor === 'G') {
+      pushWestZigZagGFtoF1(pts, false);
+    } else if (effectiveFromFloor === '1' && effectiveTargetFloor === '2') {
+      pushWestZigZagF1toF2(pts, true);
+    } else if (effectiveFromFloor === '2' && effectiveTargetFloor === '1') {
+      pushWestZigZagF1toF2(pts, false);
+    } else if (effectiveFromFloor === '2' && effectiveTargetFloor === 'G') {
+      pushWestZigZagF1toF2(pts, false);
+      pts.push({ x: -11.6, y: 5.01, z: 6.5 });
+      pushWestZigZagGFtoF1(pts, false);
     }
-    pts.push({ x: 0, y: 0.85, z: 12.0 });
-    pts.push({ x: 0, y: 0.4, z: 22.0 });
-    pts.push({ x: 0, y: 0.1, z: 40.0 });
-  }
 
-  // Step 3: Multi-floor transition via the central West Rotunda hub
-  if (!targetIsExteriorSouth && !targetIsExteriorNorth && !isExteriorNorth && fromFloor !== target.floor) {
-    const startY = fromFloor === 'G' ? 0.85 : fromFloor === '1' ? 5.2 : 10.0;
-    const endY = target.floor === 'G' ? 0.85 : target.floor === '1' ? 5.2 : 10.0;
-    pts.push({ x: -7.5, y: startY, z: 2.5 });
-    pts.push({ x: -11.0, y: (startY + endY) * 0.5, z: -2.5 });
-    pts.push({ x: -7.5, y: endY, z: 2.5 });
-    pts.push({ x: 0, y: endY, z: 4.0 });
+    const endY = floorSlabY(effectiveTargetFloor);
+    pts.push({ x: -7.5, y: endY, z: 6.6 });
+    pts.push({ x: 0, y: endY, z: 4.5 });
   } else if (
     !targetIsExteriorSouth &&
     !targetIsExteriorNorth &&
-    Math.hypot(target.pos.x - fromPos.x, target.pos.z - fromPos.z) > 22 &&
-    fromFloor === target.floor
+    !isExteriorNorth &&
+    Math.hypot(target.pos.x - fromPos.x, target.pos.z - fromPos.z) > 18
   ) {
-    // Route cleanly across the central rotunda ring instead of slicing through wing walls
-    const y = target.floor === 'G' ? 0.85 : target.floor === '1' ? 5.2 : 10.0;
-    pts.push({ x: 0, y, z: 3.0 });
+    pts.push({ x: 0, y: floorSlabY(effectiveTargetFloor), z: 4.5 });
   }
 
-  // Step 4: Sports turf exterior detour
+  // Step 3: Route cleanly through the open Admin Block corridor (X=16..21, Z=-2.2)
+  if (target.id === 'admin_offices' || target.id === 'staff_meeting') {
+    pts.push({ x: 14.5, y: 0.06, z: -2.2 });
+    pts.push({ x: 21.0, y: 0.06, z: -2.2 });
+  }
+
+  // Step 4: Leave building through front doors if going to main gate
+  if (!isExteriorSouth && targetIsExteriorSouth) {
+    pts.push({ x: 0, y: 0.06, z: 12.0 });
+    pts.push({ x: 0, y: 0.06, z: 22.0 });
+    pts.push({ x: 0, y: 0.06, z: 40.0 });
+  }
+
+  // Step 5: Sports turf exterior detour
   if (target.id === 'sports_turf') {
-    pts.push({ x: 18, y: 0.1, z: 34 });
-    pts.push({ x: 42, y: 0.1, z: 26 });
+    pts.push({ x: 18, y: 0.06, z: 34 });
+    pts.push({ x: 42, y: 0.06, z: 26 });
   }
 
-  // Step 5: Courtyard rear exit detour
+  // Step 6: Courtyard rear exit detour
   if (target.id === 'courtyard' && !isExteriorNorth) {
-    pts.push({ x: 0, y: 0.85, z: -12 });
-    pts.push({ x: 0, y: 0.2, z: -24 });
+    pts.push({ x: 0, y: 0.06, z: -12 });
+    pts.push({ x: 0, y: 0.06, z: -24 });
   }
 
-  pts.push({ x: target.teacherPos.x, y: target.teacherPos.y, z: target.teacherPos.z });
+  pts.push({ x: target.teacherPos.x, y: floorSlabY(target.floor), z: target.teacherPos.z });
   return pts;
 }
