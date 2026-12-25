@@ -17,7 +17,7 @@ const SEATED_HEIGHT = 1.18;
 const WALK_SPEED = 5.4;
 const SPRINT_SPEED = 9.0;
 const TURN_SPEED = 1.65;
-const WALL_CLEARANCE = 0.62;
+const WALL_CLEARANCE = 0.50;
 
 // Reusable scratch objects (zero per-frame GC allocations!)
 const _origin = new THREE.Vector3();
@@ -542,19 +542,27 @@ export class FirstPersonController {
       const movedXZ = Math.abs(stepX) > 0.0005 || Math.abs(stepZ) > 0.0005;
 
       if (movedXZ) {
-        _origin.set(this.camera.position.x, this.baseGroundY + 1.05, this.camera.position.z);
+        const yLow = this.baseGroundY + 0.68;
+        const yHigh = this.baseGroundY + 1.28;
         if (Math.abs(stepX) > 0.0005) {
           _stepVecX.set(Math.sign(stepX), 0, 0);
-          if (!this.isBlocked(_origin, _stepVecX)) {
+          _origin.set(this.camera.position.x, yHigh, this.camera.position.z);
+          const hitHigh = this.isBlocked(_origin, _stepVecX);
+          _origin.set(this.camera.position.x, yLow, this.camera.position.z);
+          const hitLow = this.isBlocked(_origin, _stepVecX);
+          if (!hitHigh && !hitLow) {
             this.camera.position.x = THREE.MathUtils.clamp(this.camera.position.x + stepX, -82, 92);
           } else {
             this.velocity.x = 0;
           }
         }
         if (Math.abs(stepZ) > 0.0005) {
-          _origin.set(this.camera.position.x, this.baseGroundY + 1.05, this.camera.position.z);
           _stepVecZ.set(0, 0, Math.sign(stepZ));
-          if (!this.isBlocked(_origin, _stepVecZ)) {
+          _origin.set(this.camera.position.x, yHigh, this.camera.position.z);
+          const hitHigh = this.isBlocked(_origin, _stepVecZ);
+          _origin.set(this.camera.position.x, yLow, this.camera.position.z);
+          const hitLow = this.isBlocked(_origin, _stepVecZ);
+          if (!hitHigh && !hitLow) {
             this.camera.position.z = THREE.MathUtils.clamp(this.camera.position.z + stepZ, -58, 86);
           } else {
             this.velocity.z = 0;

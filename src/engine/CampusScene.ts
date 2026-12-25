@@ -141,6 +141,12 @@ export class CampusScene {
   private lastSunAnchor = new THREE.Vector3(999, 999, 999);
   private trailSharedMat: THREE.MeshBasicMaterial | null = null;
   private isMobile = false;
+  private readingBook = false;
+  private lastPlayerY = 0;
+  private lastTeacherY = 0;
+  private playerDoorReach = 0;
+  private teacherDoorReach = 0;
+  private teacherRaycaster = new THREE.Raycaster();
   private disposed = false;
   private boundResize: () => void;
 
@@ -476,13 +482,16 @@ export class CampusScene {
     const isMainGate = n === 'Main_Gate_L' || n === 'Main_Gate_R';
     const isFrontDoor = n === 'MainDoor_Front_L' || n === 'MainDoor_Front_R';
     const isRearDoor = n === 'MainDoor_Rear_L' || n === 'MainDoor_Rear_R';
+    const isStallDoor = n.startsWith('WC_New_') && n.includes('_StallDoor_');
     const isRoomDoor = n.startsWith('Door_');
-    if (!isMainGate && !isFrontDoor && !isRearDoor && !isRoomDoor) return;
+    if (!isMainGate && !isFrontDoor && !isRearDoor && !isStallDoor && !isRoomDoor) return;
 
     const worldPos = new THREE.Vector3();
     obj.getWorldPosition(worldPos);
-    const isLeft = n.endsWith('_L');
-    const swingRad = THREE.MathUtils.degToRad(isMainGate ? 78 : isFrontDoor || isRearDoor ? 84 : 88);
+    const isLeft = n.endsWith('_L') || isStallDoor;
+    const swingRad = THREE.MathUtils.degToRad(
+      isMainGate ? 78 : isFrontDoor || isRearDoor ? 84 : isStallDoor ? 82 : 88
+    );
     const openAngle = isLeft ? swingRad : -swingRad;
 
     this.autoDoors.push({
@@ -492,7 +501,7 @@ export class CampusScene {
       currentAngle: 0,
       angularVelocity: 0,
       worldPos,
-      triggerDist: isMainGate ? 9.5 : isFrontDoor || isRearDoor ? 6.2 : 4.2,
+      triggerDist: isMainGate ? 9.5 : isFrontDoor || isRearDoor ? 6.8 : isStallDoor ? 2.9 : 5.2,
       isMainGate,
     });
   }
@@ -569,7 +578,7 @@ export class CampusScene {
       const [campusGltf, teacherGltf] = await Promise.all([
         new Promise<{ scene: THREE.Group; animations: THREE.AnimationClip[] }>((resolve, reject) => {
           gltfLoader.load(
-            '/models/campus_optimized.glb?v=5',
+            '/models/campus_optimized.glb?v=6',
             (gltf) => { campusPct = 100; emitTotal(); resolve(gltf); },
             (evt) => { if (evt.total > 0) { campusPct = (evt.loaded / evt.total) * 100; emitTotal(); } },
             (err) => reject(err)
@@ -703,7 +712,17 @@ export class CampusScene {
               n.startsWith('WC_New_') && n.includes('_Wall_') ||
               n.startsWith('LiftCore_') ||
               n.startsWith('PERIM_') ||
-              n.startsWith('Turf_Fence'));
+              n.startsWith('Turf_Fence') ||
+              n.startsWith('Furn_Cupboard_') ||
+              n.startsWith('Furn_WoodSafe_') ||
+              n.startsWith('Principal_Desk_') ||
+              n.startsWith('Canteen_Table_') ||
+              n.startsWith('CanExtra_Tbl_') ||
+              n.startsWith('REF_STF_TableTop') ||
+              n.startsWith('GF_Office_Desk_') ||
+              n.startsWith('Rotunda_Col') ||
+              lname.includes('bookcase') ||
+              lname.includes('bookshelf'));
 
           if (isGround) groundMeshes.push(mesh);
           else if (isWall) wallMeshes.push(mesh);
@@ -1145,6 +1164,8 @@ export class CampusScene {
   private updateAutoDoors(dt: number): void {
     const pPos = this.camera.position;
     const tPos = this.teacher.getPosition();
+    let nearPlayerDoor = 0;
+    let nearTeacherDoor = 0;
 
     // Realistic spring-damper hydraulic door physics!
     for (let i = 0; i < this.autoDoors.length; i++) {
@@ -1156,10 +1177,15 @@ export class CampusScene {
       const dzT = tPos.z - d.worldPos.z;
       const dyT = Math.abs(tPos.y - d.worldPos.y);
 
+      const dPSq = dxP * dxP + dzP * dzP;
+      const dTSq = dxT * dxT + dzT * dzT;
+      if (dPSq < 6.2 && dyP < 2.8) nearPlayerDoor = 1;
+      if (dTSq < 6.2 && dyT < 2.8) nearTeacherDoor = 1;
+
       const tdSq = d.triggerDist * d.triggerDist;
       const shouldOpen =
-        (dxP * dxP + dzP * dzP < tdSq && dyP < 3.6) ||
-        (dxT * dxT + dzT * dzT < tdSq && dyT < 3.6);
+        (dPSq < tdSq && dyP < 3.6) ||
+        (dTSq < tdSq && dyT < 3.6);
 
       const target = shouldOpen ? d.openAngle : 0;
       const stiffness = d.isMainGate ? 11.0 : shouldOpen ? 19.0 : 12.5;
@@ -1176,6 +1202,12 @@ export class CampusScene {
       }
       d.obj.rotation.y = d.baseRotY + d.currentAngle;
     }
+    this.playerDoorReach = nearPlayerDoor;
+    this.teacherDoorReach = nearTeacherDoor;
+  }
+
+  public setReadingBook(reading: boolean): void {
+    this.readingBook = reading;
   }
 
   private updateInteractablesCheck(): void {
@@ -1277,36 +1309,56 @@ export class CampusScene {
   private build3DGuideTrail(curve: THREE.CatmullRomCurve3): void {
     this.clear3DGuideTrail();
     const totalLen = Math.max(4, curve.getLength());
-    const dotCount = Math.min(36, Math.max(8, Math.floor(totalLen / 2.6)));
-    const dotGeo = new THREE.CylinderGeometry(0.18, 0.24, 0.05, 12);
-    // Share ONE material across all dots instead of cloning 48 times!
-    const dotMat = new THREE.MeshBasicMaterial({
-      color: '#fde047',
-      transparent: true,
-      opacity: 0.78,
+    const arrowCount = Math.min(34, Math.max(6, Math.floor(totalLen / 2.8)));
+
+    // Sleek golden 3D directional chevron arrow pointing forward along path tangent!
+    const shape = new THREE.Shape();
+    shape.moveTo(0, 0.42);
+    shape.lineTo(0.36, -0.18);
+    shape.lineTo(0.16, -0.18);
+    shape.lineTo(0, 0.12);
+    shape.lineTo(-0.16, -0.18);
+    shape.lineTo(-0.36, -0.18);
+    shape.closePath();
+
+    const arrowGeo = new THREE.ExtrudeGeometry(shape, {
+      depth: 0.04,
+      bevelEnabled: false,
     });
-    this.trailSharedMat = dotMat;
+    // Lay arrow flat on XZ plane pointing along +Z so lookAt(ahead) points cleanly forward!
+    arrowGeo.rotateX(Math.PI / 2);
+
+    const arrowMat = new THREE.MeshBasicMaterial({
+      color: '#facc15',
+      transparent: true,
+      opacity: 0.88,
+      side: THREE.DoubleSide,
+    });
+    this.trailSharedMat = arrowMat;
 
     const p = new THREE.Vector3();
-    for (let i = 1; i <= dotCount; i++) {
-      const t = i / (dotCount + 1);
+    const ahead = new THREE.Vector3();
+    for (let i = 1; i <= arrowCount; i++) {
+      const t = i / (arrowCount + 1);
       curve.getPointAt(t, p);
-      const marker = new THREE.Mesh(dotGeo, dotMat);
-      marker.position.set(p.x, p.y + 0.08, p.z);
-      this.guideTrailGroup.add(marker);
+      curve.getPointAt(Math.min(1, t + 0.03), ahead);
+      const arrow = new THREE.Mesh(arrowGeo, arrowMat);
+      arrow.position.set(p.x, p.y + 0.12, p.z);
+      arrow.lookAt(ahead.x, p.y + 0.12, ahead.z);
+      this.guideTrailGroup.add(arrow);
     }
 
     const endPt = curve.getPointAt(1);
-    const ringGeo = new THREE.RingGeometry(0.65, 0.92, 24);
+    const ringGeo = new THREE.RingGeometry(0.68, 0.96, 28);
     ringGeo.rotateX(-Math.PI / 2);
     const ringMat = new THREE.MeshBasicMaterial({
-      color: '#facc15',
+      color: '#fde047',
       side: THREE.DoubleSide,
       transparent: true,
-      opacity: 0.85,
+      opacity: 0.88,
     });
     const ring = new THREE.Mesh(ringGeo, ringMat);
-    ring.position.set(endPt.x, endPt.y + 0.1, endPt.z);
+    ring.position.set(endPt.x, endPt.y + 0.12, endPt.z);
     this.guideTrailGroup.add(ring);
   }
 
@@ -1379,19 +1431,86 @@ export class CampusScene {
     }
   }
 
-  private updateTeacherEscort(dt: number): void {
-    if (!this.activeCurve || !this.activeTarget) return;
-
+  private moveTeacherSafe(targetX: number, targetZ: number, curY: number, speed: number, dt: number): boolean {
     const tPos = this.teacher.getPosition();
-    const distToPlayer = Math.hypot(
-      this.camera.position.x - tPos.x,
-      this.camera.position.z - tPos.z
-    );
+    const dx = targetX - tPos.x;
+    const dz = targetZ - tPos.z;
+    const dist = Math.hypot(dx, dz);
+    if (dist < 0.08) return false;
+    const step = Math.min(dist, speed * dt);
+    const nx = dx / dist;
+    const nz = dz / dist;
+
+    let moveX = nx * step;
+    let moveZ = nz * step;
+    const clearance = 0.56;
+
+    if (this.wallMeshesCache.length > 0) {
+      const orig = new THREE.Vector3(tPos.x, curY + 0.95, tPos.z);
+      if (Math.abs(moveX) > 0.001) {
+        this.teacherRaycaster.set(orig, new THREE.Vector3(Math.sign(moveX), 0, 0));
+        this.teacherRaycaster.far = clearance;
+        const hitX = this.teacherRaycaster.intersectObjects(this.wallMeshesCache, false);
+        if (hitX.some((h) => !h.face || Math.abs(h.face.normal.y) < 0.65)) moveX = 0;
+      }
+      if (Math.abs(moveZ) > 0.001) {
+        this.teacherRaycaster.set(orig, new THREE.Vector3(0, 0, Math.sign(moveZ)));
+        this.teacherRaycaster.far = clearance;
+        const hitZ = this.teacherRaycaster.intersectObjects(this.wallMeshesCache, false);
+        if (hitZ.some((h) => !h.face || Math.abs(h.face.normal.y) < 0.65)) moveZ = 0;
+      }
+    }
+
+    if (Math.abs(moveX) < 0.001 && Math.abs(moveZ) < 0.001) {
+      return false;
+    }
+
+    const nextX = tPos.x + moveX;
+    const nextZ = tPos.z + moveZ;
+    const gY = this.controller.sampleGroundAt(nextX, curY, nextZ);
+    const footY = gY !== null && Math.abs(gY - curY) < 1.8 ? gY : curY;
+    this.teacher.setPosition(nextX, footY, nextZ);
+    this.teacher.facePoint(tPos.x + nx * 2, tPos.z + nz * 2);
+    return true;
+  }
+
+  private updateTeacherEscort(dt: number, playerFootY: number, playerYaw: number): void {
+    const tPos = this.teacher.getPosition();
+    const pX = this.camera.position.x;
+    const pZ = this.camera.position.z;
+    const distToPlayer = Math.hypot(pX - tPos.x, pZ - tPos.z);
+
+    // Idle companion tracking: keep the teacher ALWAYS naturally following near the player!
+    if (!this.activeCurve || !this.activeTarget || this.arrivedAtTarget) {
+      const floorGap = Math.abs(playerFootY - tPos.y);
+      if (floorGap > 2.4 && distToPlayer > 1.8) {
+        // Player climbed stairs or took the lift to a different floor -> rejoin safely beside them!
+        const sideX = pX + Math.cos(playerYaw) * 2.1;
+        const sideZ = pZ - Math.sin(playerYaw) * 2.1;
+        const gY = this.controller.sampleGroundAt(sideX, playerFootY, sideZ) ?? playerFootY;
+        this.teacher.setPosition(sideX, gY, sideZ);
+        this.teacher.facePoint(pX, pZ, true);
+        this.teacher.setWalking(false);
+        return;
+      }
+      if (distToPlayer > 5.0) {
+        // Walk naturally toward a comfortable companion offset beside/in front of the player
+        const goalX = pX + Math.cos(playerYaw) * 2.2 - Math.sin(playerYaw) * 1.4;
+        const goalZ = pZ - Math.sin(playerYaw) * 2.2 - Math.cos(playerYaw) * 1.4;
+        const moved = this.moveTeacherSafe(goalX, goalZ, tPos.y, 4.1, dt);
+        this.teacher.setWalking(moved);
+        if (!moved) this.teacher.facePoint(pX, pZ);
+      } else {
+        this.teacher.setWalking(false);
+        this.teacher.facePoint(pX, pZ);
+      }
+      return;
+    }
 
     if (this.teacherProgress < 1) {
       if (!this.autoFollow && distToPlayer > 11.5) {
         this.teacher.setWalking(false);
-        this.teacher.facePoint(this.camera.position.x, this.camera.position.z);
+        this.teacher.facePoint(pX, pZ);
         this.emitTeacherState('waiting');
         return;
       }
@@ -1428,7 +1547,7 @@ export class CampusScene {
       }
     } else {
       this.teacher.setWalking(false);
-      this.teacher.facePoint(this.camera.position.x, this.camera.position.z);
+      this.teacher.facePoint(pX, pZ);
 
       if (this.autoFollow && !this.arrivedAtTarget) {
         const targetCam = this.activeTarget.camPos;
@@ -1488,8 +1607,21 @@ export class CampusScene {
 
     this.updateAutoDoors(delta);
     this.updateLifts(delta, pose.y);
-    this.updateTeacherEscort(delta);
-    this.teacher.update(delta);
+    this.updateTeacherEscort(delta, pose.y, pose.yaw);
+
+    const playerDy = Math.abs(pose.y - this.lastPlayerY) / Math.max(0.008, delta);
+    this.lastPlayerY = pose.y;
+    const tPosNow = this.teacher.getPosition();
+    const teacherDy = Math.abs(tPosNow.y - this.lastTeacherY) / Math.max(0.008, delta);
+    this.lastTeacherY = tPosNow.y;
+    const teacherDist = Math.hypot(pose.x - tPosNow.x, pose.z - tPosNow.z);
+
+    this.teacher.update(delta, {
+      talking: this.lastTeacherState === 'waiting' || (this.lastTeacherState === 'idle' && teacherDist < 5.6),
+      doorReach: this.teacherDoorReach,
+      holdingBook: this.readingBook && teacherDist < 6.0,
+      climbingStairs: teacherDy > 0.25 && this.carryingLiftId === null,
+    });
     this.playerAvatar.update(
       delta,
       pose.x,
@@ -1499,7 +1631,12 @@ export class CampusScene {
       pose.moving,
       pose.sprinting,
       pose.seated,
-      this.viewMode
+      this.viewMode,
+      {
+        doorReach: this.playerDoorReach,
+        holdingBook: this.readingBook,
+        climbingStairs: playerDy > 0.25 && this.carryingLiftId === null,
+      }
     );
 
     // Apply Third-Person (TPP) chase camera behind player avatar (with wall collision clamp!)

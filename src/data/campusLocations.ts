@@ -151,7 +151,7 @@ export const CAMPUS_LOCATIONS: Record<string, CampusLocation> = {
     camPos: { x: 18.2, y: 2.45, z: -3.5 },
     lookAt: { x: 27.5, y: 1.8, z: -9.5 },
     description:
-      'This is G03 Admissions & Administration. New applicants can submit documents, inquire about programs, and visit the Staff Meeting Room next door.',
+      'This is G03 Admissions, Admin & the Principal’s Executive Cabin. Walk straight past the reception desks to visit the Principal’s Desk, wooden safebox, or the Staff Meeting Room next door.',
     mapColor: '#34d399',
     pinX: 22,
     pinZ: -7,

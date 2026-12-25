@@ -245,6 +245,11 @@ export default function App() {
     }
   }, []);
 
+  // Sync holding-book animation on both player & teacher whenever Library Book reader is open!
+  useEffect(() => {
+    sceneRef.current?.setReadingBook(activeModal?.kind === 'book');
+  }, [activeModal]);
+
   const handleNextTourStop = useCallback(() => {
     const nextIdx = tourIndex + 1;
     if (nextIdx >= FULL_TOUR_SEQUENCE.length) {
