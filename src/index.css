@@ -974,6 +974,71 @@ body,
 /* =========================================================
    MOBILE GYRO & ANALOG JOYSTICK (9:16 PORTRAIT FRIENDLY)
    ========================================================= */
+/* =========================================================
+   TIME-OF-DAY ENVIRONMENT LIGHTING BAR
+   ========================================================= */
+.tod-bar {
+  position: fixed;
+  top: calc(58px + env(safe-area-inset-top, 0px));
+  left: calc(20px + env(safe-area-inset-left, 0px));
+  z-index: 22;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 4px;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.62);
+  border: 1px solid rgba(255, 255, 255, 0.28);
+  backdrop-filter: blur(8px);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.24);
+}
+
+.tod-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 5px 9px;
+  border-radius: 999px;
+  border: none;
+  background: transparent;
+  color: rgba(241, 245, 249, 0.85);
+  font-family: var(--font-display);
+  font-size: 10.5px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.14s ease, color 0.14s ease;
+}
+
+.tod-btn:hover {
+  background: rgba(255, 255, 255, 0.15);
+  color: #ffffff;
+}
+
+.tod-btn.active {
+  background: #ffffff;
+  color: #0f172a;
+  box-shadow: 0 2px 6px rgba(15, 23, 42, 0.22);
+}
+
+.tod-btn.auto-match {
+  color: #fde047;
+}
+
+@media (max-width: 720px) {
+  .tod-bar {
+    top: calc(48px + env(safe-area-inset-top, 0px));
+    left: calc(12px + env(safe-area-inset-left, 0px));
+    gap: 2px;
+    padding: 3px;
+  }
+  .tod-btn {
+    padding: 5px 6px;
+  }
+  .tod-label {
+    display: none;
+  }
+}
+
 .gyro-toggle-btn {
   position: fixed;
   top: 20px;

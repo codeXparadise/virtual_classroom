@@ -13,14 +13,19 @@ import { TeacherGuide } from './TeacherGuide';
 import { AudioEngine } from './AudioEngine';
 import type { InteractionPrompt } from '../components/InteractionModal';
 import type { LiftHUDState } from '../components/LiftPanel';
+import type { TimePreset } from '../components/TimeOfDayBar';
+
+type ResolvedTime = Exclude<TimePreset, 'auto'>;
 
 interface AutoDoor {
   obj: THREE.Object3D;
   baseRotY: number;
   openAngle: number;
   currentAngle: number;
+  angularVelocity: number;
   worldPos: THREE.Vector3;
   triggerDist: number;
+  isMainGate: boolean;
 }
 
 interface LiftDoorPair {
@@ -69,6 +74,18 @@ export class CampusScene {
   private callbacks: SceneCallbacks;
 
   private sunLight!: THREE.DirectionalLight;
+  private hemiLight!: THREE.HemisphereLight;
+  private fillLight!: THREE.DirectionalLight;
+  private atriumGF!: THREE.PointLight;
+  private atriumF1!: THREE.PointLight;
+  private sky!: Sky;
+  private nightStars: THREE.Points | null = null;
+  private windowMats: THREE.MeshStandardMaterial[] = [];
+  private lampMats: THREE.MeshStandardMaterial[] = [];
+  private exteriorLampLights: THREE.PointLight[] = [];
+  private pmremGen: THREE.PMREMGenerator;
+  private envRT: THREE.WebGLRenderTarget | null = null;
+  private currentResolvedTime: ResolvedTime = 'morning';
   private clock = new THREE.Clock();
   private rafId = 0;
   private campusMixer: THREE.AnimationMixer | null = null;
@@ -146,7 +163,9 @@ export class CampusScene {
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     container.appendChild(this.renderer.domElement);
 
+    this.pmremGen = new THREE.PMREMGenerator(this.renderer);
     this.setupRealisticSkyAndLighting();
+    this.setupNightStars();
     this.setupAtmosphericMotes();
 
     this.guideTrailGroup = new THREE.Group();
@@ -174,46 +193,24 @@ export class CampusScene {
     this.animate();
   }
 
+  private resolveTimePreset(preset: TimePreset): ResolvedTime {
+    if (preset !== 'auto') return preset;
+    const hr = new Date().getHours();
+    if (hr >= 5 && hr < 11) return 'morning';
+    if (hr >= 11 && hr < 16) return 'noon';
+    if (hr >= 16 && hr < 20) return 'evening';
+    return 'night';
+  }
+
   private setupRealisticSkyAndLighting(): void {
-    // Rich golden late-afternoon atmospheric Sky dome
-    const sky = new Sky();
-    sky.scale.setScalar(380);
-    const skyUniforms = sky.material.uniforms;
-    skyUniforms['turbidity'].value = 5.4;
-    skyUniforms['rayleigh'].value = 2.05;
-    skyUniforms['mieCoefficient'].value = 0.0055;
-    skyUniforms['mieDirectionalG'].value = 0.84;
+    this.sky = new Sky();
+    this.sky.scale.setScalar(380);
+    this.scene.add(this.sky);
 
-    const sunVec = new THREE.Vector3();
-    const phi = THREE.MathUtils.degToRad(90 - 22); // Crisp warm 22deg golden angle
-    const theta = THREE.MathUtils.degToRad(-136);
-    sunVec.setFromSphericalCoords(1, phi, theta);
-    skyUniforms['sunPosition'].value.copy(sunVec);
-    this.scene.add(sky);
+    this.hemiLight = new THREE.HemisphereLight('#a8c9ed', '#3c4a34', 0.56);
+    this.scene.add(this.hemiLight);
 
-    // Subtle realistic sky reflections (0.38 avoids chalky washed-out surfaces)
-    const pmrem = new THREE.PMREMGenerator(this.renderer);
-    const envScene = new THREE.Scene();
-    const envSky = new Sky();
-    envSky.scale.setScalar(100);
-    envSky.material.uniforms['turbidity'].value = 5.2;
-    envSky.material.uniforms['rayleigh'].value = 2.0;
-    envSky.material.uniforms['mieCoefficient'].value = 0.005;
-    envSky.material.uniforms['mieDirectionalG'].value = 0.82;
-    envSky.material.uniforms['sunPosition'].value.copy(sunVec);
-    envScene.add(envSky);
-    const envRT = pmrem.fromScene(envScene, 0.04);
-    this.scene.environment = envRT.texture;
-    this.scene.environmentIntensity = 0.38;
-    pmrem.dispose();
-
-    // Grounded contrast hemisphere fill (cooler sky vs rich earth shadow)
-    const hemi = new THREE.HemisphereLight('#a8c9ed', '#3c4a34', 0.56);
-    this.scene.add(hemi);
-
-    // Crisp warm key sunlight (optimized 1024 shadow map on mobile, 2048 on desktop)
-    this.sunLight = new THREE.DirectionalLight('#ffdfb8', 2.85);
-    this.sunLight.position.copy(sunVec).multiplyScalar(95);
+    this.sunLight = new THREE.DirectionalLight('#ffdfb8', 2.65);
     this.sunLight.castShadow = true;
     const smSize = this.isMobile ? 1024 : 2048;
     this.sunLight.shadow.mapSize.set(smSize, smSize);
@@ -229,19 +226,190 @@ export class CampusScene {
     this.scene.add(this.sunLight);
     this.scene.add(this.sunLight.target);
 
-    // Subtle cool sky shadow fill
-    const fill = new THREE.DirectionalLight('#86a9d4', 0.36);
-    fill.position.set(55, 28, -45);
-    this.scene.add(fill);
+    this.fillLight = new THREE.DirectionalLight('#86a9d4', 0.36);
+    this.fillLight.position.set(55, 28, -45);
+    this.scene.add(this.fillLight);
 
-    // Warm intimate interior lighting
-    const atriumGF = new THREE.PointLight('#ffddaa', 20, 42, 1.5);
-    atriumGF.position.set(0, 6.2, 0);
-    this.scene.add(atriumGF);
+    this.atriumGF = new THREE.PointLight('#ffddaa', 22, 46, 1.4);
+    this.atriumGF.position.set(0, 6.2, 0);
+    this.scene.add(this.atriumGF);
 
-    const atriumF1 = new THREE.PointLight('#ffe5bc', 14, 38, 1.5);
-    atriumF1.position.set(0, 12.0, 0);
-    this.scene.add(atriumF1);
+    this.atriumF1 = new THREE.PointLight('#ffe5bc', 16, 42, 1.4);
+    this.atriumF1.position.set(0, 12.0, 0);
+    this.scene.add(this.atriumF1);
+
+    // Subtle real warm exterior lamp pools (only bright during evening/night!)
+    const lampSpots: [number, number, number][] = [
+      [-6.2, 5.6, 56.0],
+      [6.2, 5.6, 56.0],
+      [-11.0, 4.9, 28.0],
+      [11.0, 4.9, 28.0],
+      [59.5, 5.2, 25.0],
+      [72.5, 5.2, 25.0],
+    ];
+    for (const [lx, ly, lz] of lampSpots) {
+      const pt = new THREE.PointLight('#ffd08a', 0, 26, 1.5);
+      pt.position.set(lx, ly, lz);
+      this.scene.add(pt);
+      this.exteriorLampLights.push(pt);
+    }
+
+    this.applyTimeOfDay('auto');
+  }
+
+  private setupNightStars(): void {
+    const count = this.isMobile ? 260 : 480;
+    const pos = new Float32Array(count * 3);
+    for (let i = 0; i < count; i++) {
+      const theta = Math.random() * Math.PI * 2;
+      const phi = Math.random() * (Math.PI * 0.44); // upper hemisphere
+      const r = 290;
+      pos[i * 3] = r * Math.sin(phi) * Math.cos(theta);
+      pos[i * 3 + 1] = r * Math.cos(phi);
+      pos[i * 3 + 2] = r * Math.sin(phi) * Math.sin(theta);
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+    const mat = new THREE.PointsMaterial({
+      color: '#e2ecff',
+      size: 1.45,
+      transparent: true,
+      opacity: 0,
+      depthWrite: false,
+      fog: false,
+    });
+    this.nightStars = new THREE.Points(geo, mat);
+    this.scene.add(this.nightStars);
+  }
+
+  public applyTimeOfDay(preset: TimePreset): ResolvedTime {
+    const mode = this.resolveTimePreset(preset);
+    this.currentResolvedTime = mode;
+
+    const configs = {
+      morning: {
+        turb: 4.8, ray: 2.1, mie: 0.005, mieG: 0.82,
+        elev: 21, azim: -115,
+        sunCol: '#ffe2bd', sunInt: 2.65,
+        hemiSky: '#a8d0f2', hemiGround: '#4a5640', hemiInt: 0.62,
+        fillCol: '#9bc0e8', fillInt: 0.36,
+        bg: '#84aecd', fogCol: '#a6c0d6', fogDens: 0.0022,
+        envInt: 0.36, exposure: 0.82,
+        atriumInt: 18, lampInt: 0, winEmissive: 0.0, starOp: 0.0,
+      },
+      noon: {
+        turb: 3.4, ray: 1.35, mie: 0.0035, mieG: 0.78,
+        elev: 52, azim: -145,
+        sunCol: '#fff6e8', sunInt: 2.95,
+        hemiSky: '#bad8f5', hemiGround: '#505b46', hemiInt: 0.68,
+        fillCol: '#a5c8eb', fillInt: 0.42,
+        bg: '#6d9ed0', fogCol: '#9fbcd6', fogDens: 0.0018,
+        envInt: 0.38, exposure: 0.78,
+        atriumInt: 14, lampInt: 0, winEmissive: 0.0, starOp: 0.0,
+      },
+      evening: {
+        turb: 8.6, ray: 3.2, mie: 0.011, mieG: 0.88,
+        elev: 7.5, azim: -68,
+        sunCol: '#ff9d5c', sunInt: 2.35,
+        hemiSky: '#8fa0cc', hemiGround: '#3d3028', hemiInt: 0.46,
+        fillCol: '#7482b8', fillInt: 0.32,
+        bg: '#524b6e', fogCol: '#8a6c70', fogDens: 0.0029,
+        envInt: 0.30, exposure: 0.86,
+        atriumInt: 38, lampInt: 26, winEmissive: 0.55, starOp: 0.25,
+      },
+      night: {
+        turb: 1.8, ray: 0.35, mie: 0.002, mieG: 0.70,
+        elev: 28, azim: 42, // Moonlight!
+        sunCol: '#8fb2e6', sunInt: 0.68,
+        hemiSky: '#1c2b4a', hemiGround: '#0e1420', hemiInt: 0.36,
+        fillCol: '#364d78', fillInt: 0.22,
+        bg: '#081020', fogCol: '#0d1629', fogDens: 0.0034,
+        envInt: 0.14, exposure: 0.96,
+        atriumInt: 68, lampInt: 62, winEmissive: 1.15, starOp: 0.92,
+      },
+    } as const;
+
+    const c = configs[mode];
+    const skyU = this.sky.material.uniforms;
+    skyU['turbidity'].value = c.turb;
+    skyU['rayleigh'].value = c.ray;
+    skyU['mieCoefficient'].value = c.mie;
+    skyU['mieDirectionalG'].value = c.mieG;
+
+    const sunVec = new THREE.Vector3().setFromSphericalCoords(
+      1,
+      THREE.MathUtils.degToRad(90 - c.elev),
+      THREE.MathUtils.degToRad(c.azim)
+    );
+    skyU['sunPosition'].value.copy(sunVec);
+    this.sky.visible = mode !== 'night';
+
+    // Update scene background, fog, lights & exposure
+    this.scene.background = new THREE.Color(c.bg);
+    if (this.scene.fog instanceof THREE.FogExp2) {
+      this.scene.fog.color.set(c.fogCol);
+      this.scene.fog.density = c.fogDens;
+    }
+
+    this.sunLight.color.set(c.sunCol);
+    this.sunLight.intensity = c.sunInt;
+    const p = this.camera.position;
+    this.sunLight.target.position.set(p.x, 0, p.z);
+    this.sunLight.position.copy(sunVec).multiplyScalar(92).add(this.sunLight.target.position);
+
+    this.hemiLight.color.set(c.hemiSky);
+    this.hemiLight.groundColor.set(c.hemiGround);
+    this.hemiLight.intensity = c.hemiInt;
+    this.fillLight.color.set(c.fillCol);
+    this.fillLight.intensity = c.fillInt;
+
+    this.atriumGF.intensity = c.atriumInt;
+    this.atriumF1.intensity = c.atriumInt * 0.78;
+    for (const lp of this.exteriorLampLights) {
+      lp.intensity = c.lampInt;
+    }
+    this.renderer.toneMappingExposure = c.exposure;
+
+    // Warm window glow & glowing exterior lamp globes at Evening/Night
+    for (const wm of this.windowMats) {
+      wm.emissive.set('#ffcf86');
+      wm.emissiveIntensity = c.winEmissive;
+    }
+    for (const lm of this.lampMats) {
+      lm.emissive.set('#ffe0a3');
+      lm.emissiveIntensity = mode === 'night' ? 4.2 : mode === 'evening' ? 2.4 : 0.35;
+    }
+
+    if (this.nightStars) {
+      (this.nightStars.material as THREE.PointsMaterial).opacity = c.starOp;
+      this.nightStars.visible = c.starOp > 0.02;
+    }
+
+    // Regenerate compact PMREM environment map for accurate sky reflections on glass & cars
+    if (mode !== 'night') {
+      const envScene = new THREE.Scene();
+      const envSky = new Sky();
+      envSky.scale.setScalar(60);
+      const eu = envSky.material.uniforms;
+      eu['turbidity'].value = c.turb;
+      eu['rayleigh'].value = c.ray;
+      eu['mieCoefficient'].value = c.mie;
+      eu['mieDirectionalG'].value = c.mieG;
+      eu['sunPosition'].value.copy(sunVec);
+      envScene.add(envSky);
+      const nextRT = this.pmremGen.fromScene(envScene, 0.04);
+      this.scene.environment = nextRT.texture;
+      this.envRT?.dispose();
+      this.envRT = nextRT;
+    } else {
+      this.scene.environment = null;
+    }
+    this.scene.environmentIntensity = c.envInt;
+    return mode;
+  }
+
+  public getResolvedTimeOfDay(): ResolvedTime {
+    return this.currentResolvedTime;
   }
 
   private setupAtmosphericMotes(): void {
@@ -280,13 +448,14 @@ export class CampusScene {
     const n = obj.name;
     const isMainGate = n === 'Main_Gate_L' || n === 'Main_Gate_R';
     const isFrontDoor = n === 'MainDoor_Front_L' || n === 'MainDoor_Front_R';
+    const isRearDoor = n === 'MainDoor_Rear_L' || n === 'MainDoor_Rear_R';
     const isRoomDoor = n.startsWith('Door_');
-    if (!isMainGate && !isFrontDoor && !isRoomDoor) return;
+    if (!isMainGate && !isFrontDoor && !isRearDoor && !isRoomDoor) return;
 
     const worldPos = new THREE.Vector3();
     obj.getWorldPosition(worldPos);
     const isLeft = n.endsWith('_L');
-    const swingRad = THREE.MathUtils.degToRad(isMainGate ? 76 : 82);
+    const swingRad = THREE.MathUtils.degToRad(isMainGate ? 78 : isFrontDoor || isRearDoor ? 84 : 88);
     const openAngle = isLeft ? swingRad : -swingRad;
 
     this.autoDoors.push({
@@ -294,8 +463,10 @@ export class CampusScene {
       baseRotY: obj.rotation.y,
       openAngle,
       currentAngle: 0,
+      angularVelocity: 0,
       worldPos,
-      triggerDist: isMainGate ? 9.5 : isFrontDoor ? 6.2 : 4.6,
+      triggerDist: isMainGate ? 9.5 : isFrontDoor || isRearDoor ? 6.2 : 4.2,
+      isMainGate,
     });
   }
 
@@ -426,14 +597,38 @@ export class CampusScene {
             const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
             for (const m of mats) {
               this.applyAnisotropy(m, maxAniso);
-              if (isGlass && 'transparent' in m) {
-                (m as THREE.MeshStandardMaterial).side = THREE.DoubleSide;
-              }
-              if (!isGlass && 'roughness' in m) {
-                const sm = m as THREE.MeshStandardMaterial;
-                if (sm.roughness < 0.28 && sm.metalness < 0.4) {
-                  sm.roughness = 0.42;
-                }
+              const sm = m as THREE.MeshStandardMaterial;
+              const mn = (sm.name || '').toLowerCase();
+
+              const isMatGlass =
+                isGlass || mn.includes('glass_window') || mn.includes('openglass');
+              const isLampGlobe =
+                mn.includes('light_warm') ||
+                lname.includes('lantern') ||
+                lname.includes('lamp_globe');
+              const isShinyReal =
+                mn.includes('copper') ||
+                mn.includes('brass') ||
+                mn.includes('gold') ||
+                mn.includes('car_') ||
+                mn.includes('rim') ||
+                mn.includes('mirror');
+
+              if (isMatGlass && 'roughness' in sm) {
+                sm.side = THREE.DoubleSide;
+                sm.roughness = 0.06;
+                sm.metalness = 0.25;
+                sm.envMapIntensity = 1.25;
+                if (!this.windowMats.includes(sm)) this.windowMats.push(sm);
+              } else if (isLampGlobe && 'emissive' in sm) {
+                if (!this.lampMats.includes(sm)) this.lampMats.push(sm);
+              } else if (isShinyReal) {
+                sm.envMapIntensity = mn.includes('copper') ? 0.95 : 0.72;
+              } else if ('roughness' in sm) {
+                // Enforce realistic matte finish on ALL walls, pillars, stone, brick, ceilings, wood & roads!
+                const isTile = mn.includes('corridor_floor') || mn.includes('marble');
+                sm.roughness = isTile ? Math.max(sm.roughness, 0.48) : Math.max(sm.roughness, 0.76);
+                sm.envMapIntensity = isTile ? 0.34 : 0.18;
               }
             }
           }
@@ -520,6 +715,9 @@ export class CampusScene {
       );
       this.controller.syncFromCamera(playerGround);
       this.controller.setEnabled(true);
+
+      // Sync emissive windows & lamp globes to the active time-of-day right after loading!
+      this.applyTimeOfDay(this.currentResolvedTime);
 
       this.callbacks.onProgress(100, 'Ready to explore!');
       dracoLoader.dispose();
@@ -739,15 +937,34 @@ export class CampusScene {
     const pPos = this.camera.position;
     const tPos = this.teacher.getPosition();
 
-    for (const d of this.autoDoors) {
-      const distPlayer = Math.hypot(pPos.x - d.worldPos.x, pPos.z - d.worldPos.z);
-      const distTeacher = Math.hypot(tPos.x - d.worldPos.x, tPos.z - d.worldPos.z);
+    // Realistic spring-damper hydraulic door physics!
+    for (let i = 0; i < this.autoDoors.length; i++) {
+      const d = this.autoDoors[i];
+      const dxP = pPos.x - d.worldPos.x;
+      const dzP = pPos.z - d.worldPos.z;
+      const dyP = Math.abs(pPos.y - d.worldPos.y);
+      const dxT = tPos.x - d.worldPos.x;
+      const dzT = tPos.z - d.worldPos.z;
+      const dyT = Math.abs(tPos.y - d.worldPos.y);
+
+      const tdSq = d.triggerDist * d.triggerDist;
       const shouldOpen =
-        (distPlayer < d.triggerDist && Math.abs(pPos.y - d.worldPos.y) < 3.6) ||
-        (distTeacher < d.triggerDist && Math.abs(tPos.y - d.worldPos.y) < 3.6);
+        (dxP * dxP + dzP * dzP < tdSq && dyP < 3.6) ||
+        (dxT * dxT + dzT * dzT < tdSq && dyT < 3.6);
 
       const target = shouldOpen ? d.openAngle : 0;
-      d.currentAngle = THREE.MathUtils.lerp(d.currentAngle, target, Math.min(1, dt * 4.5));
+      const stiffness = d.isMainGate ? 11.0 : shouldOpen ? 19.0 : 12.5;
+      const damping = d.isMainGate ? 6.2 : shouldOpen ? 7.6 : 6.8;
+
+      const force = (target - d.currentAngle) * stiffness - d.angularVelocity * damping;
+      d.angularVelocity += force * dt;
+      d.currentAngle += d.angularVelocity * dt;
+
+      // Soft physical latch stop when virtually closed
+      if (!shouldOpen && Math.abs(d.currentAngle) < 0.002 && Math.abs(d.angularVelocity) < 0.01) {
+        d.currentAngle = 0;
+        d.angularVelocity = 0;
+      }
       d.obj.rotation.y = d.baseRotY + d.currentAngle;
     }
   }
@@ -1104,6 +1321,9 @@ export class CampusScene {
     window.removeEventListener('resize', this.boundResize);
     this.controller.dispose();
     this.audio.dispose();
+    // Dispose GPU resources cleanly
+    this.envRT?.dispose();
+    this.pmremGen.dispose();
     this.renderer.dispose();
     if (this.renderer.domElement.parentNode === this.container) {
       this.container.removeChild(this.renderer.domElement);

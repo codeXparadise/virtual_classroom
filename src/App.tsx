@@ -20,6 +20,7 @@ import {
 } from './components/InteractionModal';
 import { MobileControls } from './components/MobileControls';
 import { LiftPanel, LiftHUDState } from './components/LiftPanel';
+import { TimeOfDayBar, TimePreset } from './components/TimeOfDayBar';
 
 const INITIAL_POSE: PlayerPose = {
   x: 0,
@@ -62,6 +63,14 @@ export default function App() {
   const [guideDismissed, setGuideDismissed] = useState(false);
   const [guideCollapsed, setGuideCollapsed] = useState(false);
   const [liftState, setLiftState] = useState<LiftHUDState | null>(null);
+  const [timePreset, setTimePreset] = useState<TimePreset>('auto');
+  const [resolvedTime, setResolvedTime] = useState<Exclude<TimePreset, 'auto'>>(() => {
+    const hr = new Date().getHours();
+    if (hr >= 5 && hr < 11) return 'morning';
+    if (hr >= 11 && hr < 16) return 'noon';
+    if (hr >= 16 && hr < 20) return 'evening';
+    return 'night';
+  });
 
   useEffect(() => {
     const container = mountRef.current;
@@ -202,6 +211,15 @@ export default function App() {
     }
   }, [currentLocation.description, teacherState]);
 
+  const handleTimePreset = useCallback((preset: TimePreset) => {
+    setTimePreset(preset);
+    const engine = sceneRef.current;
+    if (engine) {
+      const next = engine.applyTimeOfDay(preset);
+      setResolvedTime(next);
+    }
+  }, []);
+
   const handleToggleGyro = useCallback(async () => {
     const engine = sceneRef.current;
     if (!engine) return;
@@ -289,6 +307,12 @@ export default function App() {
             onQuestionClick={handleQuestionClick}
             onNextTourStop={handleNextTourStop}
             onBackToGate={handleBackToGate}
+          />
+
+          <TimeOfDayBar
+            value={timePreset}
+            resolved={resolvedTime}
+            onChange={handleTimePreset}
           />
 
           <MobileControls
